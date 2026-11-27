@@ -16,6 +16,7 @@ from app.schemas.data_import import (
     DataImportRowRead,
     DataImportRowReimport,
     DataImportRowsBatchReimport,
+    DataImportConfirmRequest,
 )
 from app.schemas.pagination import PageResponse
 from app.schemas.response import ApiResponse
@@ -51,6 +52,7 @@ def download_import_template(
     file_type: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """下载导入模板 CSV。"""
     filename, content = data_import_service.build_template_csv(file_type)
     return Response(
         content=content,
@@ -64,6 +66,7 @@ def download_import_template_field_notes(
     file_type: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """下载导入模板字段填写说明 CSV。"""
     filename, content = data_import_service.build_template_notes_csv(file_type)
     return Response(
         content=content,
@@ -80,6 +83,7 @@ async def upload_import_file(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """向导入批次上传业务 CSV 文件。"""
     return {"data": await data_import_service.upload_csv(db, batch_id, file_type, file, current_user)}
 
 
@@ -90,14 +94,14 @@ async def upload_import_archive(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """向导入批次上传压缩包归档。"""
     return {"data": await data_import_service.upload_archive(db, batch_id, file, current_user)}
 
 
 def _validate_archive_upload(db: Session, batch_id: int) -> DataImportBatch:
-    """GDB 包 / 国标包上传共用的三重前置校验。
+    """GDB 包 / 国标包上传共用的前置校验。
 
-    1. 批次存在；2. 该批次无进行中的导入；3. 区域唯一性（同级 / 上下级区域
-    已有活跃批次则 409，防止覆盖）。
+    1. 批次存在；2. 该批次无进行中的导入。二者不满足直接 409/404。
     """
     # Check 1: batch exists
     batch = db.get(DataImportBatch, batch_id)
@@ -110,37 +114,44 @@ def _validate_archive_upload(db: Session, batch_id: int) -> DataImportBatch:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该批次正在导入中，请等待完成后再上传")
     if batch.status == "processing":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该批次正在导入中，请等待完成后再上传")
-
-    # Check 3: region containment
-    if batch.region_code:
-        active_statuses = ("uploaded", "processing", "success", "partial_success")
-        other_batches = db.scalars(
-            select(DataImportBatch).where(
-                DataImportBatch.id != batch_id,
-                DataImportBatch.region_code.isnot(None),
-                DataImportBatch.region_code != "",
-                DataImportBatch.status.in_(active_statuses),
-            )
-        ).all()
-        for other in other_batches:
-            if not other.region_code:
-                continue
-            if other.region_code == batch.region_code:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"该区域已有其他导入批次「{other.import_name}」（{other.import_no}），同级区域不能重复导入",
-                )
-            if batch.region_code.startswith(other.region_code) and other.region_code != batch.region_code:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"该区域的上级区域「{other.region_name or other.region_code}」已有导入批次「{other.import_name}」，下级区域不能再导入",
-                )
-            if other.region_code.startswith(batch.region_code) and other.region_code != batch.region_code:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"该区域的下级区域「{other.region_name or other.region_code}」已有导入批次「{other.import_name}」，导入上级区域会覆盖下级数据",
-                )
     return batch
+
+
+def _collect_region_conflict_warnings(db: Session, batch: DataImportBatch) -> list[str]:
+    """批次区域占用检查：只提示、不拦截（2026-11-16 按需求放开）。
+
+    同一县下多个镇的数据可分批次导入（行级数据按权属编码落库，不互相
+    覆盖）；真正会互相覆盖的是上下级区域重复导入，此处以警告文案提示
+    用户自行确认。
+    """
+    if not batch.region_code:
+        return []
+    warnings: list[str] = []
+    active_statuses = ("uploaded", "processing", "success", "partial_success")
+    other_batches = db.scalars(
+        select(DataImportBatch).where(
+            DataImportBatch.id != batch.id,
+            DataImportBatch.region_code.isnot(None),
+            DataImportBatch.region_code != "",
+            DataImportBatch.status.in_(active_statuses),
+        )
+    ).all()
+    for other in other_batches:
+        if not other.region_code:
+            continue
+        if other.region_code == batch.region_code:
+            warnings.append(
+                f"该区域已有其他导入批次「{other.import_name}」（{other.import_no}），数据将合并入库"
+            )
+        elif batch.region_code.startswith(other.region_code):
+            warnings.append(
+                f"该区域的上级区域「{other.region_name or other.region_code}」已有导入批次「{other.import_name}」，注意确认数据范围，避免重复入库"
+            )
+        elif other.region_code.startswith(batch.region_code):
+            warnings.append(
+                f"该区域的下级区域「{other.region_name or other.region_code}」已有导入批次「{other.import_name}」，导入上级区域可能与下级数据重复"
+            )
+    return warnings
 
 
 @router.post("/{batch_id}/gdb", response_model=ApiResponse[DataImportJobRead])
@@ -151,10 +162,14 @@ async def upload_import_gdb(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """向导入批次上传 GDB 并启动导入任务。"""
     batch = _validate_archive_upload(db, batch_id)
+    warnings = _collect_region_conflict_warnings(db, batch)
     user_id = current_user.id
     try:
-        return {"data": await data_import_service.start_gdb_import_job(db, batch_id, file, current_user, background_tasks)}
+        return {"data": await data_import_service.start_gdb_import_job(
+            db, batch_id, file, current_user, background_tasks, region_warnings=warnings,
+        )}
     except Exception:
         logger.exception(
             "GDB upload endpoint failed: batch_id=%s filename=%s user_id=%s",
@@ -173,16 +188,49 @@ async def upload_import_gb_package(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
-    """国标包上传：ZIP 内含权属数据（mdb）与矢量数据（shp）。"""
+    """国标包上传：ZIP 内含权属数据（mdb）与矢量数据（shp）。
+
+    标准包且无区域冲突 → queued 并后台导入；非标准包或区域占用冲突 →
+    needs_confirmation（前端确认后调 confirm 接口导入，取消则不导）。
+    """
     batch = _validate_archive_upload(db, batch_id)
+    warnings = _collect_region_conflict_warnings(db, batch)
     user_id = current_user.id
     try:
-        return {"data": await data_import_service.start_gb_import_job(db, batch_id, file, current_user, background_tasks)}
+        return {"data": await data_import_service.start_gb_import_job(
+            db, batch_id, file, current_user, background_tasks, region_warnings=warnings,
+        )}
     except Exception:
         logger.exception(
             "GB package upload endpoint failed: batch_id=%s filename=%s user_id=%s",
             batch_id,
             file.filename,
+            user_id,
+        )
+        raise
+
+
+@router.post("/{batch_id}/package/confirm", response_model=ApiResponse[DataImportJobRead])
+def confirm_import_package(
+    batch_id: int,
+    payload: DataImportConfirmRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("contractors.manage")),
+):
+    """确认后导入：区域冲突确认 / 非标准包发现清单确认（kind 区分 GDB / 国标包）。"""
+    batch = _validate_archive_upload(db, batch_id)
+    user_id = current_user.id
+    try:
+        return {"data": data_import_service.confirm_import_job(
+            db, batch_id, payload.storedFile, payload.kind, current_user, background_tasks,
+        )}
+    except Exception:
+        logger.exception(
+            "Import confirm endpoint failed: batch_id=%s kind=%s stored_file=%s user_id=%s",
+            batch_id,
+            payload.kind,
+            payload.storedFile,
             user_id,
         )
         raise
@@ -194,6 +242,7 @@ def get_import_progress(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询导入批次进度与状态。"""
     batch = db.get(DataImportBatch, batch_id)
     if batch is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="导入批次不存在")
@@ -223,6 +272,7 @@ def cancel_import(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """取消进行中的导入批次。"""
     if db.get(DataImportBatch, batch_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="导入批次不存在")
     data_import_progress.request_cancel(batch_id)
@@ -238,6 +288,7 @@ def rollback_import(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """回滚已导入批次的数据。"""
     return {"data": data_import_service.rollback_batch(db, batch_id, current_user)}
 
 
@@ -250,6 +301,7 @@ def list_import_rows(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """分页查询导入批次的行数据与校验状态。"""
     return {"data": data_import_service.list_rows(db, batch_id, page, page_size, status_filter)}
 
 
@@ -282,6 +334,7 @@ def download_failed_rows(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """下载导入失败行 CSV。"""
     filename, content = data_import_service.build_failed_rows_csv(db, batch_id)
     return Response(
         content=content,

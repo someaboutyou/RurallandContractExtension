@@ -58,7 +58,11 @@ def verify_password(password: str, password_hash: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
-def create_access_token(subject: str) -> str:
-    expire = datetime.now(UTC) + timedelta(minutes=settings.jwt_access_token_expire_minutes)
+def create_access_token(subject: str, expires_minutes: int | None = None) -> str:
+    """签发 access token。expires_minutes 不传时沿用全局配置（登录态）；
+    服务端代用户重签的临时凭证（如 AI 编排链路）应传更短的时限，
+    泄露窗口收敛到单次用途以内。"""
+    minutes = expires_minutes or settings.jwt_access_token_expire_minutes
+    expire = datetime.now(UTC) + timedelta(minutes=minutes)
     payload = {"sub": subject, "exp": expire, "type": "access"}
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)

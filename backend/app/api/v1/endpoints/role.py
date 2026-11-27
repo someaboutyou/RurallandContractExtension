@@ -34,6 +34,7 @@ def update_role(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("roles.manage")),
 ):
+    """更新角色（含权限集）。"""
     return {"data": role_service.update_role(db, role_id, payload.model_dump())}
 
 
@@ -43,5 +44,6 @@ def delete_role(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("roles.manage")),
 ):
+    """删除角色。"""
     role_service.delete_role(db, role_id)
     return {"data": {"success": True}}

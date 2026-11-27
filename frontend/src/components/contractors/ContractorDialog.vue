@@ -639,7 +639,12 @@ async function openForEdit(code) {
       groupRegionCode: detail.groupRegionCode || "",
       groupRegionName: detail.groupRegionName || "",
       familyMembers: detail.familyMembers?.length
-        ? detail.familyMembers.map((item) => ({ ...item, _tabKey: createMemberTabKey() }))
+        ? detail.familyMembers.map((item) => ({
+            ...item,
+            // 旧数据 "0"（否）归一为 C.19 的 "2"，避免字典下拉回显裸码
+            isCoOwner: item.isCoOwner === "0" ? "2" : item.isCoOwner || null,
+            _tabKey: createMemberTabKey(),
+          }))
         : [],
       contracts: normalizeContractInfos(detail.contracts || []),
     });
@@ -718,7 +723,7 @@ async function handleSubmit() {
             idNo: item.idNo.trim(),
             relationToHead: item.relationToHead.trim(),
             noteCode: item.noteCode?.trim() || null,
-            isCoOwner: item.isCoOwner || null,
+            isCoOwner: item.isCoOwner === "0" ? "2" : item.isCoOwner || null,
             note: item.note?.trim() || null,
           }))
         : [],

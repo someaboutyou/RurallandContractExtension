@@ -5,6 +5,23 @@ from app.models.dictionary import DictionaryItem
 from app.models.fbf import Fbf
 from app.models.issuer import Issuer
 from app.models.map_layer import MapLayer
+from app.models.nyt2539 import (
+    Cbjyqz,
+    CbjyqzQzbf,
+    CbjyqzQzhf,
+    CbjyqzQzzx,
+    Cbjyqzdjb,
+    Cjqy,
+    Dzdw,
+    Kzd,
+    Lzht,
+    Mzdw,
+    Qslyzlfj,
+    Xjqy,
+    Xzdw,
+    Zj,
+    Zjqy,
+)
 from app.models.permission import Permission
 from app.models.region import Region
 from app.models.request_case import RequestCase
@@ -28,6 +45,7 @@ from app.models.survey import (
 from app.models.survey_sheet import (
     SurveyCbfMemberChangeSheet,
 )
+from app.models.tif_imagery import TifImagery
 from app.models.tenant import Tenant
 from app.models.user import User
 from app.models.workflow_definition_version import WorkflowDefinitionVersion
@@ -41,6 +59,21 @@ __all__ = [
     "User",
     "Issuer",
     "MapLayer",
+    "Cbjyqz",
+    "CbjyqzQzbf",
+    "CbjyqzQzhf",
+    "CbjyqzQzzx",
+    "Cbjyqzdjb",
+    "Cjqy",
+    "Dzdw",
+    "Kzd",
+    "Lzht",
+    "Mzdw",
+    "Qslyzlfj",
+    "Xjqy",
+    "Xzdw",
+    "Zj",
+    "Zjqy",
     "RequestCase",
     "RequestCaseParticipant",
     "RequestWorkflowMapping",
@@ -65,4 +98,5 @@ __all__ = [
     "SurveyDkResult",
     "SurveyQualityCheckRecord",
     "SurveyCbfMemberChangeSheet",
+    "TifImagery",
 ]

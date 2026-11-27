@@ -33,8 +33,9 @@
           <el-select v-model="form.contractorIdType" clearable placeholder="可不填，保存时自动带出">
             <el-option label="居民身份证" value="1" />
             <el-option label="军官证" value="2" />
-            <el-option label="护照" value="3" />
+            <el-option label="机构代码证" value="3" />
             <el-option label="户口簿" value="4" />
+            <el-option label="护照" value="5" />
             <el-option label="其他" value="9" />
           </el-select>
         </el-form-item>

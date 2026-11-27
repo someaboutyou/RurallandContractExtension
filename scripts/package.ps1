@@ -84,6 +84,11 @@ $excludedDirs = @(
     # ⛔ robocopy /XD 不接受通配路径，dist.prev-* 等模式放安全网清理（见下）
     # 安卓工程与 APK 构建产物：部署机不需要（APK 走 app-updates 通道分发）
     "android",
+    # orchestrator 整目录排除（⛔ .venv 196MB + 源码 .py 都不能进包）：
+    # - .venv 的 pyvenv.cfg home 是打包机绝对路径，拷到目标机必然失效；
+    # - app 源码由 build.ps1 编译成 orchestrator\dist（.pyd），与 backend 同口径。
+    # 编译产物 dist + site-packages 由下方流程"显式重新拷入" temp。
+    "orchestrator",
     # UIexe 打包目录：dist\RurallandLauncher.exe 是部署件要随包走；
     # build\ 是 PyInstaller 中间产物（~24MB），不需要
     "UIexe\build",
@@ -182,11 +187,44 @@ if (Test-Path $backendDistSource) {
     throw "backend/dist/ not found. Run build first."
 }
 
+# Copy compiled orchestrator dist/ + site-packages into temp
+# ⛔ 必须在安全网删除之前、且安全网 continue 清单里含 "orchestrator"（见下）。
+# - dist：Cython 编译产物（.pyd + 保留的 main.py 入口），源码不随包；
+# - site-packages：pip --target 安装的可重定位依赖（.venv 不可重定位，绝不进包）。
+$orchSource = Join-Path $projectRoot "orchestrator\dist"
+$orchTarget = Join-Path $tempDir "orchestrator\dist"
+$orchSpSource = Join-Path $projectRoot "orchestrator\site-packages"
+$orchSpTarget = Join-Path $tempDir "orchestrator\site-packages"
+if (Test-Path (Join-Path $orchSource "app")) {
+    New-Item -ItemType Directory -Force -Path $orchTarget | Out-Null
+    robocopy $orchSource $orchTarget /E /NFL /NDL /NJH /NJS /NODCOPY
+    if ($LASTEXITCODE -ge 8) {
+        throw "robocopy failed when copying orchestrator/dist with exit code $LASTEXITCODE"
+    }
+} else {
+    throw "orchestrator/dist/app not found. Run build first (scripts\build.ps1 compiles orchestrator)."
+}
+if (Test-Path (Join-Path $orchSpSource "agentscope")) {
+    New-Item -ItemType Directory -Force -Path $orchSpTarget | Out-Null
+    robocopy $orchSpSource $orchSpTarget /E /NFL /NDL /NJH /NJS /NODCOPY
+    if ($LASTEXITCODE -ge 8) {
+        throw "robocopy failed when copying orchestrator/site-packages with exit code $LASTEXITCODE"
+    }
+} else {
+    throw "orchestrator/site-packages/agentscope not found. Run build first (build.ps1 installs orchestrator deps)."
+}
+# requirements.txt 随包：目标机运维需要知道依赖清单口径
+$reqSource = Join-Path $projectRoot "orchestrator\requirements.txt"
+if (Test-Path $reqSource) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $tempDir "orchestrator") | Out-Null
+    Copy-Item -LiteralPath $reqSource -Destination (Join-Path $tempDir "orchestrator\requirements.txt") -Force
+}
+
 # Remove excluded directories from temp as a safety net before compression.
 foreach ($relativePath in ($excludedDirs + $excludedDirPatterns)) {
-    # 这两个目录被主 robocopy 排除后由上方流程"显式重新拷入" temp，
+    # 这些目录被主 robocopy 排除后由上方流程"显式重新拷入" temp，
     # 安全网不得再删（历史 bug：backend/dist 拷进包里又被这里删掉，部署件始终缺编译后端）
-    if ($relativePath -in @("frontend", "backend\dist")) {
+    if ($relativePath -in @("frontend", "backend\dist", "orchestrator")) {
         continue
     }
     $path = Join-Path $tempDir $relativePath
@@ -271,6 +309,18 @@ if ($LASTEXITCODE -ne 0) {
     throw "strip_python_sources.py failed with exit code $LASTEXITCODE"
 }
 Write-Host "Python runtime stripped: .py sources converted to .pyc (sourceless)."
+
+# ── Orchestrator site-packages 去源码：同一道工序，只对 temp 副本执行 ──
+# 依赖随包走（目标机无外网），但 .py 源码不进包——与 runtime python 口径一致。
+# ⛔ strip_python_sources.py 支持直接传 site-packages 目录形态（自动识别）。
+$orchSpInTemp = Join-Path $tempDir "orchestrator\site-packages"
+if (Test-Path (Join-Path $orchSpInTemp "agentscope")) {
+    & $devPython $stripScript $orchSpInTemp
+    if ($LASTEXITCODE -ne 0) {
+        throw "strip_python_sources.py failed for orchestrator site-packages with exit code $LASTEXITCODE"
+    }
+    Write-Host "Orchestrator site-packages stripped: .py sources converted to .pyc (sourceless)."
+}
 
 # ── Package ─────────────────────────────────────────────────────────
 $zipPath = Join-Path $OutputDir "${outputName}.zip"

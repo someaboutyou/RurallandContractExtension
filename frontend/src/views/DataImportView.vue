@@ -115,8 +115,8 @@
         <template #title>
           <div style="line-height:1.6;font-weight:normal;">
             请上传国标格式数据包的 ZIP 压缩包（权属数据 .mdb + 矢量数据 .shp，子目录内散放或打包均可，内嵌 zip 会忽略）。<br/>
-            权属侧导入 FBF、CBF、CBF_JTCY、CBHT、CBDKXX 表；矢量侧导入 DK 地块，并按地块图形自动生成界址点/界址线，
-            再用 JZD、JZX 图层回填界标类型与界址线属性。
+            系统自动扫描包内全部 mdb 与矢量文件：标准包（单个权属库且 DK/JZD/JZX 齐全）直接导入；
+            非标准包（如一个包内含多区域数据）会先列出发现的文件与配对方案，确认后再导入。
           </div>
         </template>
       </el-alert>
@@ -127,11 +127,12 @@
         :closable="false"
       >
         <template #title>
-          <div style="font-weight:600;margin-bottom:4px;">区域导入规则</div>
+          <div style="font-weight:600;margin-bottom:4px;">区域占用提示（确认后才导入）</div>
           <div style="line-height:1.6;font-weight:normal;">
-            ① 同级相同区域不能重复导入<br/>
-            ② 上级区域已有导入数据时，下级区域不能再导入<br/>
-            ③ 下级区域已有导入数据时，导入上级区域会覆盖下级数据
+            上传时系统会检测同区域/上下级区域是否已有其他导入批次：有冲突会弹框提醒，
+            点「继续导入」才入库，点「取消」不导入。<br/>
+            同级不同镇的批次可各自导入（数据按权属编码落库互不覆盖）；
+            上级与下级区域重复导入可能造成数据重复，请自行确认数据范围。
           </div>
         </template>
       </el-alert>
@@ -151,6 +152,59 @@
       <el-button @click="uploadVisible = false">关闭</el-button>
       <el-button v-if="canCancelImport" type="warning" plain @click="handleCancelImport">取消导入</el-button>
       <el-button :loading="uploading" :disabled="uploading" type="success" @click="handleUpload">上传并导入</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- 非标准国标包：发现清单确认对话框 -->
+  <el-dialog v-model="inspectionVisible" title="确认数据包导入方式" width="820px">
+    <el-alert
+      class="upload-tip"
+      type="warning"
+      show-icon
+      :closable="false"
+      title="该数据包不是标准结构（标准 = 恰好 1 个权属 mdb 且 DK/JZD/JZX 三层齐全）。系统已自动扫描包内文件并完成配对，请核对以下导入方案。"
+    />
+    <el-alert
+      v-if="inspectionConflict.length"
+      class="upload-tip"
+      type="error"
+      show-icon
+      :closable="false"
+      :title="`检测到区域占用冲突：${inspectionConflict.join('；')}`"
+    />
+    <el-table :data="inspectionUnitRows" border size="small" max-height="360">
+      <el-table-column prop="mdb" label="权属数据库（mdb）" min-width="200" show-overflow-tooltip />
+      <el-table-column prop="regionCodesText" label="行政区码" width="100" />
+      <el-table-column label="DK 地块" min-width="130" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.layers.dk">{{ row.layers.dk }}</span>
+          <el-tag v-else type="danger" size="small">未找到</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="JZD 界址点" min-width="130" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.layers.jzd || "未找到" }}</template>
+      </el-table-column>
+      <el-table-column label="JZX 界址线" min-width="130" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.layers.jzx || "未找到" }}</template>
+      </el-table-column>
+      <el-table-column label="处理" width="130">
+        <template #default="{ row }">
+          <el-tag v-if="!row.importable" type="danger" size="small">跳过（缺 DK）</el-tag>
+          <el-tag v-else-if="row.missingLayers.length" type="warning" size="small">导入（缺 {{ row.missingLayers.join("/").toUpperCase() }}）</el-tag>
+          <el-tag v-else type="success" size="small">导入</el-tag>
+        </template>
+      </el-table-column>
+    </el-table>
+    <div v-if="inspectionData?.unmatchedShp?.length" class="inspection-note">
+      未配对的矢量文件（本次不导入）：{{ inspectionData.unmatchedShp.join("；") }}
+    </div>
+    <div v-if="inspectionData?.ignoredShpCount" class="inspection-note">
+      另有 {{ inspectionData.ignoredShpCount }} 个非 DK/JZD/JZX 图层文件，按约定忽略。
+    </div>
+    <div class="inspection-note">多权属库将按上表顺序依次导入，界址点/界址线按地块图形自动生成，JZD/JZX 缺失时仅由图形推导。</div>
+    <template #footer>
+      <el-button @click="inspectionVisible = false">取消</el-button>
+      <el-button :loading="confirming" type="success" @click="handleConfirmInspection">按以上方案导入</el-button>
     </template>
   </el-dialog>
 
@@ -229,6 +283,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import {
   createImportBatch,
   cancelImport,
+  confirmImportPackage,
   downloadFailedImportRows,
   fetchImportBatches,
   fetchImportProgress,
@@ -276,6 +331,21 @@ const form = reactive({ importName: "", sourceOrg: "", regionId: undefined, regi
 const uploadAccept = ".zip,application/zip";
 const importDoneStatuses = ["success", "partial_success", "failed", "canceled"];
 const importActiveBatchStatuses = ["processing"];
+
+// ── 上传确认交互（区域冲突 / 非标准包发现清单）──
+const inspectionVisible = ref(false);
+const inspectionData = ref(null);
+const inspectionConflict = ref([]);
+const inspectionStoredFile = ref("");
+const confirming = ref(false);
+const inspectionUnitRows = computed(() => {
+  const units = inspectionData.value?.units || [];
+  return units.map((unit) => ({
+    ...unit,
+    regionCodesText: (unit.regionCodes || []).join(", ") || "-",
+  }));
+});
+
 let progressTimer = null;
 let regionSearchTimer = null;
 
@@ -490,10 +560,24 @@ async function handleUpload() {
   try {
     const uploader = uploadKind.value === "gdb" ? uploadImportGdb : uploadImportGbPackage;
     const { data } = await uploader(activeBatch.value.id, formData);
+    const result = data.data || {};
+    // 需要用户确认的场景：后端尚未启动导入，确定才导、取消不导
+    if (result.status === "needs_confirmation") {
+      uploading.value = false;
+      if (result.confirmReason === "region_conflict") {
+        await confirmRegionConflictAndImport(result);
+      } else {
+        inspectionConflict.value = result.warnings || [];
+        inspectionData.value = result.inspection;
+        inspectionStoredFile.value = result.storedFile || "";
+        inspectionVisible.value = true;
+      }
+      return;
+    }
     importProgress.value = {
       batchId: activeBatch.value.id,
-      jobId: data.data.jobId,
-      status: data.data.status,
+      jobId: result.jobId,
+      status: result.status,
       totalRows: 0,
       processedRows: 0,
       percent: 0,
@@ -504,6 +588,67 @@ async function handleUpload() {
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || "导入失败");
     uploading.value = false;
+  }
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+async function confirmRegionConflictAndImport(result) {
+  const lines = (result.warnings || []).map((item) => `・ ${escapeHtml(item)}`).join("<br/>");
+  try {
+    await ElMessageBox.confirm(
+      `检测到区域占用冲突：<br/><br/>${lines}<br/><br/>确定继续导入吗？`,
+      "区域占用提示",
+      {
+        type: "warning",
+        dangerouslyUseHTMLString: true,
+        confirmButtonText: "继续导入",
+        cancelButtonText: "取消",
+      },
+    );
+  } catch {
+    return; // 用户取消：不导入
+  }
+  await startConfirmedImport(result.storedFile, uploadKind.value);
+}
+
+async function startConfirmedImport(storedFile, kind) {
+  if (!activeBatch.value || !storedFile) return;
+  uploading.value = true;
+  try {
+    const { data } = await confirmImportPackage(activeBatch.value.id, storedFile, kind);
+    inspectionVisible.value = false;
+    inspectionData.value = null;
+    inspectionConflict.value = [];
+    inspectionStoredFile.value = "";
+    importProgress.value = {
+      batchId: activeBatch.value.id,
+      jobId: data.data?.jobId,
+      status: data.data?.status || "queued",
+      totalRows: 0,
+      processedRows: 0,
+      percent: 0,
+      message: "后台导入任务已提交",
+    };
+    ElMessage.success("导入任务已提交");
+    startProgressPolling();
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || "确认导入失败");
+    uploading.value = false;
+  }
+}
+
+async function handleConfirmInspection() {
+  if (!activeBatch.value || !inspectionStoredFile.value) return;
+  confirming.value = true;
+  try {
+    await startConfirmedImport(inspectionStoredFile.value, "gb_package");
+  } finally {
+    confirming.value = false;
   }
 }
 
@@ -740,5 +885,13 @@ onUnmounted(() => {
   margin-top: 8px;
   color: var(--el-text-color-secondary);
   font-size: 13px;
+}
+
+.inspection-note {
+  margin-top: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: break-all;
 }
 </style>

@@ -163,16 +163,107 @@ if (-not $SkipBackend) {
     Write-Host ""
 }
 
-# ── Marker ──────────────────────────────────────────────────────────
-New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
-$buildInfo = @{
-    builtAt = (Get-Date -Format "o")
-    platform = "windows"
-} | ConvertTo-Json
-Set-Content -Path $buildMarker -Value $buildInfo -Encoding UTF8
+    # ── Orchestrator sidecar ────────────────────────────────────────────
+    # 编译 orchestrator/app -> orchestrator/dist（源码不进包，口径同 backend）；
+    # 依赖装成可重定位的 orchestrator\site-packages（pip --target，替代 .venv：
+    # venv 的 pyvenv.cfg home 是打包机绝对路径，拷到目标机必然失效）。
+    # site-packages 用包内 runtime python 安装，保证 ABI（cp311）一致。
+    if (-not $SkipBackend) {
+        $orchPath = Join-Path $projectRoot "orchestrator"
+        $orchSetup = Join-Path $orchPath "setup_cython.py"
+        $orchDists = Join-Path $orchPath "dist"
+        $orchSitePackages = Join-Path $orchPath "site-packages"
+        $orchReq = Join-Path $orchPath "requirements.txt"
+        if ((Test-Path $orchSetup) -and (Test-Path (Join-Path $orchPath "app"))) {
+            Write-Host "=== Building orchestrator (Cython + site-packages) ==="
 
-Write-Host "=== Build complete ==="
-Write-Host "  Frontend: frontend/dist/"
-Write-Host "  Backend:  backend/dist/ (compiled .pyd)"
-Write-Host ""
-Write-Host "Next: .\scripts\package.cmd"
+            if (-not $pythonExe) {
+                throw "Backend build python not found; cannot build orchestrator."
+            }
+
+            Push-Location $orchPath
+            try {
+                $orchBuildDir = Join-Path $orchPath "build"
+                $orchDistDir = Join-Path $orchPath "dist"
+                if (Test-Path $orchBuildDir) {
+                    Remove-Item -Recurse -Force -LiteralPath $orchBuildDir
+                }
+                if (Test-Path $orchDistDir) {
+                    Remove-Item -Recurse -Force -LiteralPath $orchDistDir
+                }
+
+                $orchOutput = & cmd /c "$pythonExe $orchSetup build_ext --build-lib dist 2>&1"
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host $orchOutput
+                    throw "Orchestrator Cython compilation failed."
+                }
+
+                if (Test-Path $orchBuildDir) {
+                    Remove-Item -Recurse -Force -LiteralPath $orchBuildDir
+                }
+                Get-ChildItem -Path $orchDistDir -Directory -Recurse -Filter "__pycache__" -ErrorAction SilentlyContinue |
+                    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            } finally {
+                Pop-Location
+            }
+
+            # 依赖安装：site-packages 不存在，或 requirements.txt 比它新 → 重装
+            $needInstall = $true
+            if ((Test-Path $orchSitePackages) -and (Test-Path $orchReq)) {
+                $spItem = Get-Item $orchSitePackages
+                $reqItem = Get-Item $orchReq
+                if ($spItem.LastWriteTime -ge $reqItem.LastWriteTime) {
+                    # 关键包存在即视为已装（pip --target 无环境清单，按代表包判断）
+                    if (Test-Path (Join-Path $orchSitePackages "agentscope")) {
+                        $needInstall = $false
+                        Write-Host "  orchestrator\site-packages up to date, skipping install."
+                    }
+                }
+            }
+            if ($needInstall) {
+                Write-Host "  Installing orchestrator deps into site-packages (pip --target)..."
+                if (Test-Path $orchSitePackages) {
+                    Remove-Item -Recurse -Force -LiteralPath $orchSitePackages
+                }
+                $pipOutput = & cmd /c "$pythonExe -m pip install --target `"$orchSitePackages`" -r `"$orchReq`" 2>&1"
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host $pipOutput
+                    throw "Failed to install orchestrator requirements into site-packages."
+                }
+                Write-Host "  site-packages ready: $orchSitePackages"
+            }
+
+            # 验证：部署布局可导入（dist 里的 app + site-packages 依赖）
+            Write-Host "  Verifying orchestrator deployment layout import..."
+            $prevEAP = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            $env:PYTHONPATH = $orchSitePackages
+            try {
+                $verifyOutput = & $pythonExe -c "import sys; sys.path.insert(0, r'$orchDists'); from app.main import app; print('  Orchestrator import OK')" 2>&1
+            } finally {
+                Remove-Item Env:\PYTHONPATH -ErrorAction SilentlyContinue
+                $ErrorActionPreference = $prevEAP
+            }
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host $verifyOutput
+                throw "Orchestrator deployment layout import check failed."
+            }
+            Write-Host "  Orchestrator build complete: orchestrator\dist + orchestrator\site-packages"
+            Write-Host ""
+        }
+    }
+
+    # ── Marker ──────────────────────────────────────────────────────────
+    New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+    $buildInfo = @{
+        builtAt = (Get-Date -Format "o")
+        platform = "windows"
+    } | ConvertTo-Json
+    Set-Content -Path $buildMarker -Value $buildInfo -Encoding UTF8
+
+    Write-Host "=== Build complete ==="
+    Write-Host "  Frontend: frontend/dist/"
+    Write-Host "  Backend:  backend/dist/ (compiled .pyd)"
+    Write-Host "  Orchestrator: orchestrator/dist + orchestrator/site-packages"
+    Write-Host ""
+    Write-Host "Next: .\scripts\package.cmd"

@@ -33,6 +33,7 @@ def get_workflow_definition(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("roles.manage")),
 ):
+    """按 key 查询流程定义内容。"""
     return {"data": workflow_definition_service.get_definition(db, workflow_key)}
 
 
@@ -41,6 +42,7 @@ def validate_workflow_definition(
     payload: WorkflowDefinitionValidate,
     _: User = Depends(require_permission("roles.manage")),
 ):
+    """校验流程定义合法性（不落库）。"""
     return {"data": workflow_definition_service.validate_definition(payload.content)}
 
 
@@ -51,6 +53,7 @@ def save_workflow_definition(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("roles.manage")),
 ):
+    """保存流程定义草稿。"""
     return {"data": workflow_definition_service.save_definition(db, workflow_key, payload.model_dump())}
 
 
@@ -60,6 +63,7 @@ def list_workflow_definition_versions(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("roles.manage")),
 ):
+    """查询流程定义历史版本。"""
     return {"data": workflow_definition_service.list_versions(db, workflow_key)}
 
 
@@ -70,6 +74,7 @@ def publish_workflow_definition(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("roles.manage")),
 ):
+    """发布流程定义新版本。"""
     return {"data": workflow_definition_service.publish_definition(db, workflow_key, payload.model_dump(), current_user)}
 
 
@@ -80,4 +85,5 @@ def activate_workflow_definition(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("roles.manage")),
 ):
+    """激活指定版本的流程定义。"""
     return {"data": workflow_definition_service.activate_version(db, workflow_key, payload.versionId)}

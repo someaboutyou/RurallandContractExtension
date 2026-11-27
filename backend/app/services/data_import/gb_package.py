@@ -13,6 +13,11 @@
    按**前缀**识别；dbf 可能是 GBK 或 UTF-8，统一由 ``detect_dbf_encoding``
    抽样字段字节判断后打开，避免 UTF-8 被误按 GBK 解码成乱码。
    只取 DK/JZD/JZX 三类，其余图层（CJQY/XJQY/DZDW 等）忽略。
+   上传时先做**包预检**（``inspect_gb_package``）：递归找出全部 mdb 与矢量
+   （不依赖固定目录/文件名）。恰好 1 个 mdb 且三层齐全 = 标准包，直接导入；
+   否则（多 mdb / 缺层 / 配不上）返回发现清单，前端确认后再导入。多 mdb 包
+   按行政区划码（mdb 权属编码 ↔ 图层文件名码）配对，兜底按顶层目录分组，
+   逐单元依次导入。
 3. **界址点/界址线不直接灌表**：本系统的约定是"地块图形是界址点位置的
    唯一来源"（见 services/survey/boundary.py 模块注释），点号是内部自编的
    ``JZD``+序号。因此 JZD/JZX shp 只作**属性补充**：导入 DK 面后按图形
@@ -58,10 +63,13 @@ from app.services.survey.boundary import (
 )
 
 from .constants import (
+    GB_MDB_TABLE_ALIASES,
     GB_MDB_TABLE_NAMES,
+    GB_MDB_TABLE_OPTIONAL,
     GB_MDB_TABLE_ORDER,
     GB_SHP_LAYER_ALIASES,
     GB_SHP_LAYER_ORDER,
+    GB_SHP_OPTIONAL_ORDER,
     JZD_ATTR_FIELD_MAP,
     JZX_ATTR_FIELD_MAP,
 )
@@ -81,6 +89,7 @@ from .helpers import (
     record_operation,
     serialize_batch,
     snapshot_model,
+    target_table_for,
 )
 from .progress import extract_zip_safely
 from .row_import import import_row, recount_result_member_counts
@@ -102,6 +111,7 @@ async def start_gb_import_job(
     upload_file: UploadFile,
     current_user: User,
     background_tasks,
+    region_warnings: list[str] | None = None,
 ) -> dict:
     if not batch.region_code:
         raise HTTPException(
@@ -120,6 +130,61 @@ async def start_gb_import_job(
     stored_path = storage_dir / f"{datetime.now():%Y%m%d%H%M%S}_{Path(filename).name}"
     stored_path.write_bytes(content)
 
+    # 同步预检：解压扫描包内全部 mdb / 矢量文件。标准包（恰好 1 个 mdb 且
+    # DK/JZD/JZX 三层齐全）不提示直接开导；非标准包把发现清单返回给前端，
+    # 用户确认后走 confirm 接口再开导。
+    inspection = inspect_gb_package_zip(str(stored_path))
+    if not inspection["standard"]:
+        # 非标准包：一律走发现清单确认；区域占用冲突警告在确认框中一并展示
+        logger.info(
+            "GB package needs confirmation: batch_id=%s mdbs=%s unmatched_shp=%s region_conflicts=%s",
+            batch.id, len(inspection["units"]), len(inspection["unmatched_shp"]),
+            len(region_warnings or []),
+        )
+        payload = {
+            "batchId": batch.id,
+            "jobId": "",
+            "status": "needs_confirmation",
+            "confirmReason": "non_standard",
+            "kind": "gb_package",
+            "started": False,
+            "storedFile": stored_path.name,
+            "inspection": serialize_gb_inspection(inspection),
+        }
+        if region_warnings:
+            payload["warnings"] = region_warnings
+        return payload
+    if region_warnings:
+        # 标准包但有区域占用冲突：先弹框确认，确定才导、取消不导
+        logger.info(
+            "GB package needs region-conflict confirmation: batch_id=%s warnings=%s",
+            batch.id, region_warnings,
+        )
+        return {
+            "batchId": batch.id,
+            "jobId": "",
+            "status": "needs_confirmation",
+            "confirmReason": "region_conflict",
+            "kind": "gb_package",
+            "started": False,
+            "storedFile": stored_path.name,
+            "warnings": region_warnings,
+        }
+    return launch_gb_import_job(
+        db, batch, stored_path, filename, upload_file.content_type, current_user, background_tasks,
+    )
+
+
+def launch_gb_import_job(
+    db: Session,
+    batch: DataImportBatch,
+    stored_path: Path,
+    filename: str,
+    content_type: str | None,
+    current_user: User,
+    background_tasks,
+) -> dict:
+    """置批次 processing 并提交后台导入任务（标准包直导 / 确认后导入共用）。"""
     job_id = f"gb:{batch.id}:{datetime.now(timezone.utc).timestamp()}"
     batch.status = "processing"
     batch.source_type = "gb_package"
@@ -135,7 +200,6 @@ async def start_gb_import_job(
             "status": "queued",
             "message": "国标包导入任务已提交：",
             "filename": filename,
-            "fileSize": len(content),
         },
     )
     background_tasks.add_task(
@@ -143,11 +207,35 @@ async def start_gb_import_job(
         batch.id,
         str(stored_path),
         filename,
-        upload_file.content_type,
+        content_type,
         current_user.id,
         job_id,
     )
-    return {"batchId": batch.id, "jobId": job_id, "status": "queued"}
+    return {"batchId": batch.id, "jobId": job_id, "status": "queued", "started": True, "kind": "gb_package"}
+
+
+def confirm_gb_import_job(
+    db: Session,
+    batch: DataImportBatch,
+    stored_file: str,
+    current_user: User,
+    background_tasks,
+) -> dict:
+    """非标准包确认导入：校验已上传的 zip 存在后按预检方案提交后台任务。"""
+    safe_name = Path(stored_file).name
+    if not safe_name or safe_name != stored_file:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="数据包文件名不合法，请重新上传",
+        )
+    stored_path = STORAGE_DIR / "data_imports" / str(batch.id) / safe_name
+    if not stored_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="已上传的数据包不存在或已被清理，请重新上传",
+        )
+    display_name = re.sub(r"^\d{14}_", "", safe_name)
+    return launch_gb_import_job(db, batch, stored_path, display_name, None, current_user, background_tasks)
 
 
 def run_gb_import_job(
@@ -242,20 +330,36 @@ def process_gb_package_archive_content(
 
     with tempfile.TemporaryDirectory(prefix="rural_gb_") as temp_dir:
         extract_zip_safely(archive, temp_dir)
-        mdb_path = find_mdb_path(temp_dir)
-        shp_map = discover_shp_layers(temp_dir)
-        # 权属单位代码表（xls）：此前被静默忽略；它是镇/村/组名称的权威源
-        qs_rows = _collect_qs_code_table(db, batch, temp_dir, current_user, now)
-        logger.info(
-            "GB package discovered: batch_id=%s mdb=%s shp=%s qs_code_table_rows=%s",
-            batch.id, mdb_path, sorted(shp_map), len(qs_rows),
-        )
-        if "dk" not in shp_map:
+        inspection = inspect_gb_package(temp_dir)
+        units = [unit for unit in inspection["units"] if unit["importable"]]
+        if not units:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="矢量数据中未找到 DK（地块）图层，无法导入国标包",
             )
-        stats_list = process_gb_package(db, batch, mdb_path, shp_map, current_user, now)
+        # 权属单位代码表（xls）：此前被静默忽略；它是镇/村/组名称的权威源
+        qs_rows = _collect_qs_code_table(db, batch, temp_dir, current_user, now)
+        logger.info(
+            "GB package discovered: batch_id=%s units=%s unmatched_shp=%s qs_code_table_rows=%s",
+            batch.id,
+            [unit["mdb_rel"] for unit in inspection["units"]],
+            inspection["unmatched_shp"],
+            len(qs_rows),
+        )
+        stats_list: list[dict] = []
+        # 多 mdb（多区域）包：逐个数据单元依次导入，进度跨单元累计
+        for unit_no, unit in enumerate(units, 1):
+            unit_label = (
+                f"数据单元{unit_no}/{len(units)}（{unit['mdb_rel']}）"
+                if len(units) > 1
+                else None
+            )
+            stats_list.extend(
+                process_gb_package(
+                    db, batch, unit["mdb_path"], unit["shp_map"], current_user, now,
+                    unit_label=unit_label,
+                )
+            )
 
     archive_file.row_count = sum(item["row_count"] for item in stats_list)
     archive_file.error_count = sum(item["failed_count"] for item in stats_list)
@@ -336,11 +440,14 @@ def _collect_qs_code_table(
 
 
 # ===========================================================================
-# Archive discovery
+# Archive discovery（自动发现 mdb 与矢量，不依赖固定目录/文件名）
 # ===========================================================================
 
-def find_mdb_path(root_dir: str) -> str:
-    """定位权属 mdb。忽略内嵌 zip（不递归解压）；多个 mdb 时拒绝并点名。"""
+def find_mdb_paths(root_dir: str) -> list[Path]:
+    """递归找出包内全部权属库（.mdb/.accdb），忽略文件名与目录层级。
+
+    忽略内嵌 zip（不递归解压）。一个都没有时抛 400；允许多个（多区域包）。
+    """
     candidates = [p for p in Path(root_dir).rglob("*.mdb") if p.is_file()]
     # Access 的 .accdb 同样支持，顺手兼容
     candidates += [p for p in Path(root_dir).rglob("*.accdb") if p.is_file()]
@@ -349,13 +456,16 @@ def find_mdb_path(root_dir: str) -> str:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="压缩包中未找到权属数据（.mdb），请确认包内包含「权属数据」目录",
         )
-    if len(candidates) > 1:
-        names = "、".join(str(p.relative_to(root_dir)) for p in candidates[:5])
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"压缩包中发现了多个权属数据库（{names}），请只保留一个后再导入",
-        )
-    return str(candidates[0])
+    return candidates
+
+
+_SHP_CODE_PATTERN = re.compile(r"^[A-Za-z]+(\d{6})")
+
+
+def _shp_region_code(shp_path: Path) -> str | None:
+    """从图层文件名提取 6 位行政区划码（DK1505262019.shp → 150526）。"""
+    match = _SHP_CODE_PATTERN.match(shp_path.stem.lower())
+    return match.group(1) if match else None
 
 
 def infer_shp_layer_type(shp_path: Path) -> str | None:
@@ -371,29 +481,198 @@ def infer_shp_layer_type(shp_path: Path) -> str | None:
     return None
 
 
-def discover_shp_layers(root_dir: str) -> dict[str, str]:
-    """返回 {file_type: shp 路径}。同名图层重复时取第一个并告警。"""
+def _shp_map_from(items: list[dict]) -> dict[str, str]:
+    """一组候选 shp → {file_type: 路径}；同类型重复取第一个并告警。"""
     layer_map: dict[str, str] = {}
-    for shp_path in sorted(Path(root_dir).rglob("*.shp")):
-        file_type = infer_shp_layer_type(shp_path)
-        if not file_type:
-            continue
+    for item in items:
+        file_type = item["type"]
         if file_type in layer_map:
             logger.warning(
                 "GB package duplicate shp layer ignored: type=%s kept=%s skipped=%s",
-                file_type, layer_map[file_type], shp_path,
+                file_type, layer_map[file_type], item["rel"],
             )
             continue
-        layer_map[file_type] = str(shp_path)
+        layer_map[file_type] = item["path"]
     return layer_map
+
+
+def _read_mdb_region_codes(mdb_path: str) -> list[str]:
+    """轻量读取 mdb 的行政区划码（FBF.fbfbm / CBF.cbfbm 前 6 位集合）。
+
+    只用于多 mdb 包的矢量配对；读不到时返回空表（退回目录分组兜底），
+    绝不阻断导入。
+    """
+    try:
+        import pyodbc
+    except ImportError:
+        return []
+    connection = None
+    try:
+        connection = pyodbc.connect(
+            "Driver={Microsoft Access Driver (*.mdb, *.accdb)};"
+            f"DBQ={mdb_path};",
+            ansi=False,
+        )
+        cursor = connection.cursor()
+        existing = {row.table_name.lower() for row in cursor.tables(tableType="TABLE")}
+        for table, column in (("FBF", "fbfbm"), ("CBF", "cbfbm")):
+            if table.lower() not in existing:
+                continue
+            try:
+                rows = cursor.execute(f"select top 200 [{column}] from [{table}]").fetchall()
+            except Exception:  # noqa: BLE001 — 单表读取失败换下一张表
+                logger.warning("GB package mdb code probe failed: mdb=%s table=%s", mdb_path, table)
+                continue
+            codes = sorted({
+                str(row[0])[:6]
+                for row in rows
+                if row[0] and len(str(row[0])) >= 6 and str(row[0])[:6].isdigit()
+            })
+            if codes:
+                return codes
+        return []
+    except Exception:  # noqa: BLE001 — 探测失败不阻断导入
+        logger.warning("GB package mdb region codes unreadable: mdb=%s", mdb_path, exc_info=True)
+        return []
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def _top_group(rel_path: str) -> str:
+    """相对路径的顶层目录分组；无子目录的散放文件归 "" 组。"""
+    return rel_path.split("/", 1)[0] if "/" in rel_path else ""
+
+
+def _make_unit(mdb_path: Path, root: Path, shp_map: dict[str, str], region_codes: list[str]) -> dict:
+    layers_rel = {
+        file_type: Path(path).relative_to(root).as_posix()
+        for file_type, path in shp_map.items()
+    }
+    return {
+        "mdb_path": str(mdb_path),
+        "shp_map": shp_map,
+        "mdb_rel": mdb_path.relative_to(root).as_posix(),
+        "region_codes": region_codes,
+        "layers_rel": layers_rel,
+        "missing_layers": [t for t in GB_SHP_LAYER_ORDER if t not in shp_map],
+        "importable": "dk" in shp_map,
+    }
+
+
+def inspect_gb_package(root_dir: str) -> dict:
+    """扫描解压目录，找出全部权属 mdb 与 DK/JZD/JZX 矢量并完成配对。
+
+    多 mdb 包的矢量配对规则（按优先级）：
+
+    1. **行政区划码配对**：图层文件名中的 6 位码命中该 mdb 权属编码
+       （FBF.fbfbm / CBF.cbfbm 前 6 位）且唯一命中 → 归该 mdb；
+    2. **顶层目录兜底**：与 mdb 位于同一顶层目录树内的矢量归该 mdb；
+    3. 仍配不上的矢量列入 ``unmatched_shp``（确认导入时跳过并提示）。
+
+    ``standard`` = 恰好 1 个 mdb 且 DK/JZD/JZX 三层齐全 → 可不提示直接导入。
+    """
+    root = Path(root_dir)
+    mdbs = find_mdb_paths(root_dir)
+    shp_files: list[dict] = []
+    ignored_shp_count = 0
+    for shp_path in sorted(root.rglob("*.shp")):
+        file_type = infer_shp_layer_type(shp_path)
+        if not file_type:
+            ignored_shp_count += 1
+            continue
+        shp_files.append(
+            {
+                "path": str(shp_path),
+                "rel": shp_path.relative_to(root).as_posix(),
+                "type": file_type,
+                "code": _shp_region_code(shp_path),
+            }
+        )
+
+    if len(mdbs) == 1:
+        # 单 mdb：包内全部可识别矢量都归它（含缺层降级）
+        units = [
+            _make_unit(mdbs[0], root, _shp_map_from(shp_files), _read_mdb_region_codes(str(mdbs[0])))
+        ]
+        unmatched: list[str] = []
+    else:
+        mdb_codes = {str(mdb): _read_mdb_region_codes(str(mdb)) for mdb in mdbs}
+        assigned: dict[str, list[dict]] = {str(mdb): [] for mdb in mdbs}
+        unmatched = []
+        for item in shp_files:
+            target: Path | None = None
+            if item["code"]:
+                hits = [mdb for mdb in mdbs if item["code"] in mdb_codes[str(mdb)]]
+                if len(hits) == 1:
+                    target = hits[0]
+            if target is None:
+                group_mdbs = [
+                    mdb for mdb in mdbs
+                    if _top_group(mdb.relative_to(root).as_posix()) == _top_group(item["rel"])
+                ]
+                if len(group_mdbs) == 1:
+                    target = group_mdbs[0]
+            if target is None:
+                unmatched.append(item["rel"])
+                logger.warning("GB package unmatched shp: %s", item["rel"])
+            else:
+                assigned[str(target)].append(item)
+        units = [
+            _make_unit(mdb, root, _shp_map_from(assigned[str(mdb)]), mdb_codes[str(mdb)])
+            for mdb in mdbs
+        ]
+
+    standard = len(units) == 1 and not units[0]["missing_layers"]
+    return {
+        "standard": standard,
+        "units": units,
+        "unmatched_shp": unmatched,
+        "ignored_shp_count": ignored_shp_count,
+    }
+
+
+def inspect_gb_package_zip(stored_path: str) -> dict:
+    """对已落盘的 zip 做同步预检（解压到临时目录后扫描）。"""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(Path(stored_path).read_bytes()))
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="failed to read ZIP archive") from exc
+    with tempfile.TemporaryDirectory(prefix="rural_gb_inspect_") as temp_dir:
+        extract_zip_safely(archive, temp_dir)
+        return inspect_gb_package(temp_dir)
+
+
+def serialize_gb_inspection(inspection: dict) -> dict:
+    """预检结果 → 前端确认对话框展示结构（相对路径 + camelCase）。"""
+    return {
+        "standard": inspection["standard"],
+        "units": [
+            {
+                "mdb": unit["mdb_rel"],
+                "regionCodes": unit["region_codes"],
+                "layers": {t: unit["layers_rel"].get(t) for t in GB_SHP_LAYER_ORDER},
+                "missingLayers": unit["missing_layers"],
+                "importable": unit["importable"],
+            }
+            for unit in inspection["units"]
+        ],
+        "unmatchedShp": inspection["unmatched_shp"],
+        "ignoredShpCount": inspection["ignored_shp_count"],
+    }
 
 
 # ===========================================================================
 # mdb reading (pyodbc + ACE ODBC, read-only)
 # ===========================================================================
 
-def read_mdb_table(mdb_path: str, table_name: str) -> list[dict]:
-    """只读整表。表名用 [] 包裹避免关键字冲突；返回值已 JSON 安全化。"""
+def read_mdb_table(mdb_path: str, table_name: str, *, optional: bool = False, aliases: tuple[str, ...] = ()) -> list[dict]:
+    """只读整表。表名用 [] 包裹避免关键字冲突；返回值已 JSON 安全化。
+
+    ``optional``：表不存在时返回空列表并告警（规范补齐表在旧包里可能缺表），
+    否则缺表按数据包不完整抛 400。``aliases``：依次尝试的表名别名
+    （规范原文写作「CBJYQZ QZBF」带空格，mdb 里可能是下划线形态）。
+    """
     try:
         import pyodbc
     except ImportError as exc:
@@ -406,15 +685,26 @@ def read_mdb_table(mdb_path: str, table_name: str) -> list[dict]:
         f"DBQ={mdb_path};"
     )
     connection = pyodbc.connect(connection_string, ansi=False)
+    candidates = [table_name, *aliases]
     try:
         cursor = connection.cursor()
         existing = {row.table_name.lower() for row in cursor.tables(tableType="TABLE")}
-        if table_name.lower() not in existing:
+        matched = next(
+            (name for name in candidates if name.lower() in existing),
+            None,
+        )
+        if matched is None:
+            if optional:
+                logger.warning(
+                    "GB package optional mdb table missing, skipped: mdb=%s table=%s",
+                    mdb_path, table_name,
+                )
+                return []
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"权属 mdb 中缺少 {table_name} 表，数据包不完整",
             )
-        cursor.execute(f"select * from [{table_name}]")
+        cursor.execute(f"select * from [{matched}]")
         columns = [column[0] for column in cursor.description]
         return [json_safe(dict(zip(columns, row))) for row in cursor.fetchall()]
     except HTTPException:
@@ -621,7 +911,7 @@ def _process_row_stream(
                 entity_key=item["entity_key"],
                 operation_type="insert",
                 status="pending",
-                target_table=f"survey_{file_type}_result",
+                target_table=target_table_for(file_type),
                 raw_data=item["raw"],
                 normalized_data=item["normalized"],
             )
@@ -709,7 +999,13 @@ def process_gb_package(
     shp_map: dict[str, str],
     current_user: User,
     now,
+    unit_label: str | None = None,
 ) -> list[dict]:
+    """导入一个数据单元（1 个 mdb + 配对的 DK/JZD/JZX 矢量）。
+
+    ``unit_label``：多 mdb 包时用于区分进度与日志，如
+    "数据单元1/3（150526/权属数据/xx.mdb）"。
+    """
     try:
         import fiona  # noqa: F401
     except ImportError as exc:
@@ -718,11 +1014,19 @@ def process_gb_package(
     survey_batch = ensure_import_survey_batch(db, batch, current_user, now)
     progress = _ProgressState(batch.id)
     stats_list: list[dict] = []
+    label_prefix = f"[{unit_label}] " if unit_label else ""
 
-    # ── 1. 权属 mdb 五张表 ────────────────────────────────────────────────
+    # ── 1. 权属 mdb：前 5 张必选 + 规范补齐表（可选，缺表跳过）────────────
     for file_type in GB_MDB_TABLE_ORDER:
         table_name = GB_MDB_TABLE_NAMES[file_type]
-        rows = read_mdb_table(mdb_path, table_name)
+        optional = file_type in GB_MDB_TABLE_OPTIONAL
+        rows = read_mdb_table(
+            mdb_path, table_name,
+            optional=optional,
+            aliases=GB_MDB_TABLE_ALIASES.get(file_type, ()),
+        )
+        if optional and not rows:
+            continue
         import_file = _new_import_file(
             db, batch, current_user, now,
             file_type=file_type,
@@ -733,8 +1037,8 @@ def process_gb_package(
         progress.total += len(rows)
         progress.flush(totalRows=progress.total)
         logger.info(
-            "GB mdb table import started: batch_id=%s table=%s rows=%s",
-            batch.id, table_name, len(rows),
+            "GB mdb table import started: batch_id=%s unit=%s table=%s rows=%s",
+            batch.id, unit_label or "-", table_name, len(rows),
         )
         stats_list.append(
             _process_row_stream(
@@ -744,7 +1048,7 @@ def process_gb_package(
                 survey_batch=survey_batch,
                 stream=iter((row, None) for row in rows),
                 progress=progress,
-                layer_label=table_name,
+                layer_label=f"{label_prefix}{table_name}",
             )
         )
         if file_type == "cbf_jtcy":
@@ -762,6 +1066,7 @@ def process_gb_package(
             file_type="dk",
             survey_batch=survey_batch,
             progress=progress,
+            layer_label=f"{label_prefix}{Path(shp_map['dk']).stem}",
         )
     )
 
@@ -774,6 +1079,22 @@ def process_gb_package(
             progress=progress,
         )
     )
+
+    # ── 4. 规范可选空间层（KZD/XJXZQ/XJQY/CJQY/ZJQY/QYJX/DZDW/XZDW/MZDW/ZJ/JBNTBHQ）
+    for file_type in GB_SHP_OPTIONAL_ORDER:
+        shp_path = shp_map.get(file_type)
+        if not shp_path:
+            continue
+        stats_list.append(
+            _process_shp_layer(
+                db, batch, current_user, now,
+                shp_path=shp_path,
+                file_type=file_type,
+                survey_batch=survey_batch,
+                progress=progress,
+                layer_label=f"{label_prefix}{Path(shp_path).stem}",
+            )
+        )
     return stats_list
 
 
@@ -787,9 +1108,11 @@ def _process_shp_layer(
     file_type: str,
     survey_batch,
     progress: _ProgressState,
+    layer_label: str | None = None,
 ) -> dict:
     import fiona
 
+    label = layer_label or Path(shp_path).stem
     import_file = _new_import_file(
         db, batch, current_user, now,
         file_type=file_type,
@@ -819,7 +1142,7 @@ def _process_shp_layer(
             survey_batch=survey_batch,
             stream=stream(),
             progress=progress,
-            layer_label=Path(shp_path).stem,
+            layer_label=label,
         )
 
 
@@ -863,6 +1186,7 @@ def _load_shp_point_attributes(shp_path: str, transformer) -> tuple[dict, dict]:
 
     坐标键与界址推导一致：``(毫米化北坐标, 毫米化东坐标)``（见
     ``load_parcel_rings``：X=北坐标，Y=东坐标）。
+    属性含 NY/T 2539 表A.11 要素列（jblx/jzdlx/bsm/ysdm）。
     """
     import fiona
 
@@ -882,8 +1206,13 @@ def _load_shp_point_attributes(shp_path: str, transformer) -> tuple[dict, dict]:
             normalized = normalize_row(raw, JZD_ATTR_FIELD_MAP)
             if normalized.get("jzdh"):
                 coord_by_jzdh.setdefault(str(normalized["jzdh"]).strip(), key)
-            if normalized.get("jblx"):
-                attr_by_coord.setdefault(key, {"jblx": normalized["jblx"]})
+            attrs = {
+                field: normalized[field]
+                for field in ("jblx", "jzdlx", "bsm", "ysdm")
+                if normalized.get(field) not in (None, "")
+            }
+            if attrs:
+                attr_by_coord.setdefault(key, attrs)
     return attr_by_coord, coord_by_jzdh
 
 
@@ -911,8 +1240,8 @@ def _load_shp_line_attributes(shp_path: str, coord_by_jzdh: dict[str, tuple], co
             if not code_qd or not code_zd:
                 continue
             attrs = {}
-            for field in ("jzxlb", "jzxwz", "jzxsm"):
-                if normalized.get(field):
+            for field in ("jzxlb", "jzxwz", "jzxsm", "jzxz", "jzxh", "bsm", "ysdm"):
+                if normalized.get(field) not in (None, ""):
                     attrs[field] = normalized[field]
             if attrs:
                 attr_by_pair.setdefault(_order_pair(code_qd, code_zd), attrs)
@@ -1146,11 +1475,20 @@ def derive_and_enrich_boundaries(
             if point is None:
                 attr_miss_points += 1
                 continue
-            if point.jblx == attrs.get("jblx"):
+            changed = False
+            for field, value in attrs.items():
+                if field == "bsm":
+                    try:
+                        value = int(float(str(value)))
+                    except (TypeError, ValueError):
+                        continue
+                if getattr(point, field, None) != value:
+                    setattr(point, field, value)
+                    changed = True
+            if not changed:
                 continue
-            is_new = point.source_import_batch_id == batch.id and point.id is not None and point.jblx is None
+            is_new = point.source_import_batch_id == batch.id and point.jblx is None
             before = None if is_new else snapshot_model(point)
-            point.jblx = attrs["jblx"]
             if before is not None:
                 record_operation(
                     db, batch,
@@ -1178,7 +1516,12 @@ def derive_and_enrich_boundaries(
             is_new = line.source_import_batch_id == batch.id and line.jzxlb is None and line.jzxwz is None and line.jzxsm is None
             before = None if is_new else snapshot_model(line)
             for field, value in attrs.items():
-                if getattr(line, field) != value:
+                if field == "bsm":
+                    try:
+                        value = int(float(str(value)))
+                    except (TypeError, ValueError):
+                        continue
+                if getattr(line, field, None) != value:
                     setattr(line, field, value)
                     changed = True
             if changed and before is not None:

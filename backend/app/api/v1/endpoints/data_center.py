@@ -58,6 +58,7 @@ def get_data_center_quality_check_job(
     job_id: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询数据中心质检任务状态。"""
     from app.services.survey import quality_check
 
     job = quality_check.get_job(job_id)
@@ -77,6 +78,7 @@ def list_data_center_quality_records(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """分页查询质检运行发现的问题记录明细。"""
     from app.services.survey import quality_check
 
     return {
@@ -157,6 +159,7 @@ def get_contractor_list_export_job(
     job_id: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询承包方清单导出任务状态。"""
     from app.services import data_center_jobs
 
     job = data_center_jobs.get_job(job_id)
@@ -170,6 +173,7 @@ def download_contractor_list_export_job(
     job_id: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """下载承包方清单导出文件。"""
     from app.services import data_center_jobs
 
     job = data_center_jobs.get_job(job_id)
@@ -230,6 +234,7 @@ def get_contractor_list_import_job(
     job_id: str,
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """查询承包方清单导入任务状态。"""
     from app.services import data_center_jobs
 
     job = data_center_jobs.get_job(job_id)

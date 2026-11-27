@@ -56,7 +56,7 @@
 
     <van-empty v-if="!loading && !tasks.length" :description="emptyText" />
 
-    <van-popup v-model:show="batchPickerVisible" position="bottom" round>
+    <van-popup teleport="body" v-model:show="batchPickerVisible" position="bottom" round>
       <van-picker
         :columns="batchColumns"
         :default-index="defaultBatchIndex"

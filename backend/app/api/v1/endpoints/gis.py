@@ -87,6 +87,7 @@ def gis_search(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """GIS 定位搜索：按关键词搜地块/承包方并返回几何范围。"""
     like_keyword = f"%{keyword.strip()}%"
 
     request_stmt = (
@@ -200,6 +201,7 @@ def gis_parcel_detail(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """查询单个地块的 GIS 详情（含几何）。"""
     data_access_service.ensure_code_in_scope(current_user, dkbm, detail="地块不在当前数据权限范围内")
 
     cbdkxx = db.scalars(
@@ -395,6 +397,7 @@ def gis_contractor_parcels(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """查询某承包方全部地块的 GIS 列表（含几何）。"""
     data_access_service.ensure_code_in_scope(current_user, cbfbm, detail="承包方不在当前数据权限范围内")
 
     cbdkxx_rows = db.scalars(

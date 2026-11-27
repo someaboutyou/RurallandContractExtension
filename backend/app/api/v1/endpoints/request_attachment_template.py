@@ -57,6 +57,7 @@ def update_request_attachment_template(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("requests.manage")),
 ):
+    """更新业务申请附件模板。"""
     try:
         return {"data": request_attachment_template_service.update_template(db, template_id, payload.model_dump())}
     except ValueError as exc:
@@ -70,6 +71,7 @@ def delete_request_attachment_template(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("requests.manage")),
 ):
+    """删除业务申请附件模板。"""
     try:
         request_attachment_template_service.delete_template(db, template_id)
     except ValueError as exc:

@@ -78,6 +78,24 @@ class DataImportJobRead(BaseModel):
     batchId: int
     jobId: str
     status: str
+    # 预检扩展字段：标准包无冲突 started=True 直接进后台；需要用户确认时
+    # status="needs_confirmation" + confirmReason（region_conflict=区域占用
+    # 冲突 / non_standard=非标准包发现清单），携带已落盘文件名等确认后
+    # 走 confirm 接口导入
+    started: bool = True
+    confirmReason: str | None = None
+    kind: str | None = None
+    storedFile: str | None = None
+    inspection: dict | None = None
+    # 区域占用冲突提示文案（只提示不拦截，确认后才导入）
+    warnings: list[str] = []
+
+
+class DataImportConfirmRequest(BaseModel):
+    """确认后导入：storedFile 为上传接口返回的已落盘文件名；kind 区分 GDB / 国标包。"""
+
+    storedFile: str = Field(min_length=1, max_length=255)
+    kind: str = Field(default="gb_package", pattern="^(gb_package|gdb)$")
 
 
 class DataImportProgressRead(BaseModel):

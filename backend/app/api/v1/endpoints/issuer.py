@@ -121,6 +121,7 @@ async def preview_issuers_xls(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("issuers.manage")),
 ):
+    """预览发包方 Excel 导入内容（不入库）。"""
     content = await file.read()
     return {
         "data": issuer_excel_transfer_service.preview_xls(db, current_user, content)
@@ -133,6 +134,7 @@ async def import_issuers_xls(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("issuers.manage")),
 ):
+    """导入发包方 Excel 数据。"""
     content = await file.read()
     return {
         "data": issuer_excel_transfer_service.import_xls(db, current_user, content)
@@ -431,6 +433,7 @@ def get_issuer_export_job_progress(
     task_id: str,
     current_user: User = Depends(require_permission("issuers.view")),
 ):
+    """查询发包方导出任务进度。"""
     from app.services.issuer_export_task_service import issuer_export_task_service
 
     try:
@@ -447,6 +450,7 @@ def download_issuer_export_job(
     task_id: str,
     current_user: User = Depends(require_permission("issuers.view")),
 ):
+    """下载发包方导出成果包。"""
     from urllib.parse import quote
 
     from app.services.issuer_export_task_service import issuer_export_task_service
@@ -499,6 +503,7 @@ def update_issuer(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("issuers.manage")),
 ):
+    """更新发包方信息。"""
     return {"data": issuer_service.update_issuer(db, issuer_code, payload.model_dump(), current_user)}
 
 
@@ -508,6 +513,7 @@ def list_issuer_contractors(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("issuers.view")),
 ):
+    """查询某发包方下辖承包方列表。"""
     return {"data": issuer_service.list_contractors(db, issuer_code, current_user)}
 
 
@@ -517,6 +523,7 @@ def list_issuer_parcels(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("issuers.view")),
 ):
+    """查询某发包方下辖承包地块列表。"""
     return {"data": land_parcel_service.get_parcels_for_issuer(db, issuer_code, current_user)}
 
 
@@ -526,5 +533,6 @@ def delete_issuer(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("issuers.manage")),
 ):
+    """删除发包方。"""
     issuer_service.delete_issuer(db, issuer_code, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

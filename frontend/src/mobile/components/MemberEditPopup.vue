@@ -1,5 +1,5 @@
 <template>
-  <van-popup
+  <van-popup teleport="body"
     :show="show"
     position="bottom"
     round
@@ -213,7 +213,7 @@
       </div>
     </div>
 
-    <van-popup :show="picker.visible" position="bottom" round>
+    <van-popup teleport="body" :show="picker.visible" position="bottom" round>
       <van-picker
         :title="picker.title"
         :columns="picker.options.map((o) => ({ text: o.label, value: o.value }))"
@@ -223,7 +223,7 @@
     </van-popup>
 
     <!-- 摸底事件时间选择（两期各自限界：二轮 ≤ 2018-12-31，延包 ≥ 2019-01-01） -->
-    <van-popup :show="srDateVisible" position="bottom" round @update:show="srDateVisible = $event">
+    <van-popup teleport="body" :show="srDateVisible" position="bottom" round @update:show="srDateVisible = $event">
       <van-date-picker
         title="二轮期事件时间（≤ 2018-12-31）"
         :model-value="srDateModel"
@@ -233,7 +233,7 @@
         @cancel="srDateVisible = false"
       />
     </van-popup>
-    <van-popup :show="extDateVisible" position="bottom" round @update:show="extDateVisible = $event">
+    <van-popup teleport="body" :show="extDateVisible" position="bottom" round @update:show="extDateVisible = $event">
       <van-date-picker
         title="延包期事件时间（≥ 2019-01-01）"
         :model-value="extDateModel"
@@ -262,7 +262,7 @@
     />
 
     <!-- 识别诊断层：显示 OCR 实际收到的裁框图 + 原生解码尺寸 + 识别原文，截图回传即可定性 -->
-    <van-popup
+    <van-popup teleport="body"
       v-model:show="diagVisible"
       position="center"
       round
@@ -342,12 +342,15 @@ const GENDER_OPTIONS = [
 ];
 const ID_TYPE_OPTIONS = [
   { label: "身份证", value: "1" },
-  { label: "户口簿", value: "2" },
-  { label: "军官证", value: "3" },
+  { label: "军官证", value: "2" },
+  { label: "户口簿", value: "4" },
+  { label: "护照", value: "5" },
+  { label: "其他", value: "9" },
 ];
+// NY/T 2539 C.19 是否代码表：1=是，2=否（与 PC 端及 nyt2539_c19_yes_no 字典一致）
 const CO_OWNER_OPTIONS = [
   { label: "是", value: "1" },
-  { label: "否", value: "0" },
+  { label: "否", value: "2" },
 ];
 
 const isNew = computed(() => !props.member?.memberUid);
@@ -358,8 +361,8 @@ const form = reactive({
   gender: "1",
   idType: "1",
   idNo: "",
-  relationToHead: "09",
-  isCoOwner: "0",
+  relationToHead: "80",
+  isCoOwner: "2",
   note: "",
   changeReason: "新生",
   isHouseholdHead: false,
@@ -428,8 +431,9 @@ function initForm() {
   form.gender = source?.gender || "1";
   form.idType = source?.idType || "1";
   form.idNo = source?.idNo || "";
-  form.relationToHead = source?.relationToHead || "09";
-  form.isCoOwner = source?.isCoOwner || "0";
+  form.relationToHead = source?.relationToHead || "80";
+  // 旧数据 "0"（否）归一为 C.19 的 "2"
+  form.isCoOwner = source?.isCoOwner === "0" ? "2" : source?.isCoOwner || "2";
   form.note = source?.note || "";
   form.changeReason = isNew.value ? source?.changeReason || "新生" : source?.changeReason || "";
   form.isHouseholdHead = Boolean(source?.isHouseholdHead) || false;

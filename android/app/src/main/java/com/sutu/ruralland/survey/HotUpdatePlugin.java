@@ -1,4 +1,4 @@
-package com.ztgeo.ruralland.survey;
+package com.sutu.ruralland.survey;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;

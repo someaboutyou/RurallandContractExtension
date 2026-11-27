@@ -439,6 +439,12 @@ class SurveyRollbackTransferParcelsRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class SurveyAttachParcelsRequest(BaseModel):
+    """把未挂接任何承包户的地块挂到指定承包户名下。"""
+    dkbms: list[str] = Field(min_length=1)
+    reason: str | None = Field(default=None, max_length=500)
+
+
 # ── 界址点 / 界址线维护 ──────────────────────────────────────────────────────
 # 结构（点位、边）由地块图形决定，请求体只提交属性，并按显示序号 seq 对齐。
 

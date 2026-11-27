@@ -54,6 +54,23 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session, aliased
 
 from app.models.cbht import CONTRACT_STATUS_ACTIVE, Cbht
+from app.models.nyt2539 import (
+    Cbjyqz,
+    CbjyqzQzbf,
+    CbjyqzQzhf,
+    CbjyqzQzzx,
+    Cbjyqzdjb,
+    Cjqy,
+    Dzdw,
+    Kzd,
+    Lzht,
+    Mzdw,
+    Qslyzlfj,
+    Xjqy,
+    Xzdw,
+    Zj,
+    Zjqy,
+)
 from app.paths import STORAGE_DIR
 from app.models.survey import (
     SurveyCbfJtcyResult,
@@ -141,6 +158,44 @@ _ATTR_TABLES: dict[str, list[tuple[str, str, int]]] = {
         ("LZHTBM", "s", 20), ("CBJYQZBM", "s", 19), ("YHTMJ", "f", 0),
         ("HTMJM", "f", 0), ("YHTMJM", "f", 0), ("SFQQQG", "s", 1),
     ],
+    # ── NY/T 2539 规范补齐表（2026-11-25，表B.6~B.12）────────────────────
+    # Varbin 字段（DKSYT/FJ）按文本占位导出（值置空），保证 schema 完整过质检。
+    "LZHT": [
+        ("YCBHTBM", "s", 19), ("LZHTBM", "s", 18), ("CFBBM", "s", 18),
+        ("SRFBM", "s", 18), ("LZFS", "s", 3), ("LZQX", "s", 10),
+        ("LZQXKSRQ", "d", 8), ("LZQXJSRQ", "d", 8), ("LZMJ", "f", 0),
+        ("LZDKS", "i", 0), ("LZQTDYT", "s", 1), ("LZHTDYT", "s", 1),
+        ("LZJGSM", "s", 100), ("HTQDRQ", "d", 8), ("LZMJM", "f", 0),
+    ],
+    "QSLYZLFJ": [
+        ("CBJYQZBM", "s", 19), ("ZLFJBH", "s", 20), ("ZLFJMC", "s", 100),
+        ("ZLFJRQ", "d", 8), ("FJ", "s", 254),
+    ],
+    "CBJYQZDJB": [
+        ("CBJYQZBM", "s", 19), ("FBFBM", "s", 14), ("CBFBM", "s", 18),
+        ("CBFS", "s", 3), ("CBQX", "s", 30), ("CBQXQ", "d", 8),
+        ("CBQXZ", "d", 8), ("DKSYT", "s", 254), ("CBJYQZLSH", "s", 50),
+        ("DJBFJ", "s", 50), ("YCBJYQZLSH", "s", 50), ("DBR", "s", 50),
+        ("DJSJ", "d", 8),
+    ],
+    "CBJYQZ": [
+        ("CBJYQZBM", "s", 19), ("FZJG", "s", 50), ("FZRQ", "d", 8),
+        ("QZSFLY", "s", 1), ("QZLQRQ", "d", 8), ("QZLQRXM", "s", 50),
+        ("QZLQRZJLX", "s", 1), ("QZLQRZJHM", "s", 20),
+    ],
+    "CBJYQZ_QZBF": [
+        ("CBJYQZBM", "s", 19), ("QZBFYY", "s", 200), ("BFRQ", "d", 8),
+        ("QZBFLQRQ", "d", 8), ("QZBFLQRXM", "s", 50), ("BFLQRZJLX", "s", 1),
+        ("BFLQRZJHM", "s", 20),
+    ],
+    "CBJYQZ_QZHF": [
+        ("CBJYQZBM", "s", 19), ("QZHFYY", "s", 200), ("HFRQ", "d", 8),
+        ("QZHFLQRQ", "d", 8), ("QZHFLQRXM", "s", 50), ("HFLQRZJLX", "s", 1),
+        ("HFLQRZJHM", "s", 20),
+    ],
+    "CBJYQZ_QZZX": [
+        ("CBJYQZBM", "s", 19), ("ZXYY", "s", 200), ("ZXRQ", "d", 8),
+    ],
 }
 
 # 空间要素层：geom_kind = Point / MultiPolygon / LineString
@@ -158,12 +213,85 @@ _SPATIAL_LAYERS: dict[str, tuple[str, list[tuple[str, str, int]]]] = {
     ),
     "JZD": (
         "Point",
-        [("JZDH", "s", 32), ("JBLX", "s", 2), ("BZ", "s", 200)],
+        [
+            ("BSM", "i", 0), ("YSDM", "s", 6), ("JZDH", "s", 32),
+            ("JZDLX", "s", 1), ("JBLX", "s", 2), ("DKBZ", "s", 254),
+            ("XZBZ", "f", 0), ("YZBZ", "f", 0),
+        ],
     ),
     "JZX": (
         "LineString",
-        [("QDJZDH", "s", 32), ("ZDJZDH", "s", 32), ("JZXLB", "s", 2),
-         ("JZXWZ", "s", 2), ("JZXSM", "s", 200)],
+        [
+            ("BSM", "i", 0), ("YSDM", "s", 6), ("JXXZ", "s", 6),
+            ("JZXLB", "s", 2), ("JZXWZ", "s", 2), ("JZXSM", "s", 200),
+            ("PLDWQLR", "s", 100), ("PLDWZJR", "s", 100), ("JZXH", "s", 10),
+            ("QJZDH", "s", 32), ("ZJZDH", "s", 32), ("DKBM", "s", 254),
+        ],
+    ),
+    # ── NY/T 2539 规范补齐空间层（2026-11-25，表A.1~A.14）────────────────
+    "KZD": (
+        "Point",
+        [
+            ("BSM", "i", 0), ("YSDM", "s", 6), ("KZDMC", "s", 50),
+            ("KZDDH", "s", 10), ("KZDLX", "s", 6), ("KZDDJ", "s", 20),
+            ("BSLX", "s", 1), ("BZLX", "s", 1), ("KZDZT", "s", 100),
+            ("DZJ", "s", 254), ("X2000", "f", 0), ("Y2000", "f", 0),
+            ("X80", "f", 0), ("Y80", "f", 0),
+        ],
+    ),
+    "XJXZQ": (
+        "MultiPolygon",
+        [("BSM", "i", 0), ("YSDM", "s", 6), ("XZQDM", "s", 14), ("XZQMC", "s", 100)],
+    ),
+    "XJQY": (
+        "MultiPolygon",
+        [("BSM", "i", 0), ("YSDM", "s", 6), ("XJQYDM", "s", 9), ("XJQYMC", "s", 100)],
+    ),
+    "CJQY": (
+        "MultiPolygon",
+        [("BSM", "i", 0), ("YSDM", "s", 6), ("CJQYDM", "s", 12), ("CJQYMC", "s", 100)],
+    ),
+    "ZJQY": (
+        "MultiPolygon",
+        [("BSM", "i", 0), ("YSDM", "s", 6), ("ZJQYDM", "s", 14), ("ZJQYMC", "s", 100)],
+    ),
+    "QYJX": (
+        "MultiLineString",
+        [("BSM", "i", 0), ("YSDM", "s", 6), ("JXLX", "s", 6), ("JXXZ", "s", 6)],
+    ),
+    "DZDW": (
+        "Point",
+        [("BSM", "i", 0), ("YSDM", "s", 6), ("DWMC", "s", 10), ("BZ", "s", 50)],
+    ),
+    "XZDW": (
+        "MultiLineString",
+        [
+            ("BSM", "i", 0), ("YSDM", "s", 6), ("DWMC", "s", 10),
+            ("CD", "f", 0), ("KD", "f", 0), ("BZ", "s", 50),
+        ],
+    ),
+    "MZDW": (
+        "MultiPolygon",
+        [
+            ("BSM", "i", 0), ("YSDM", "s", 6), ("DWMC", "s", 10),
+            ("MJ", "f", 0), ("BZ", "s", 50), ("MJM", "f", 0),
+        ],
+    ),
+    "JBNTBHQ": (
+        "MultiPolygon",
+        [
+            ("BSM", "i", 0), ("YSDM", "s", 6), ("BHQBH", "s", 13),
+            ("JBNTMJ", "f", 0), ("JBNTMJM", "f", 0),
+        ],
+    ),
+    "ZJ": (
+        "Point",
+        [
+            ("BSM", "i", 0), ("YSDM", "s", 6), ("ZJNR", "s", 100),
+            ("ZT", "s", 20), ("YC", "s", 12), ("BS", "i", 0), ("XZ", "s", 1),
+            ("XHX", "s", 1), ("KD", "f", 0), ("GD", "f", 0), ("JG", "f", 0),
+            ("ZJDZXJXZB", "f", 0), ("ZJDZXJYZB", "f", 0), ("ZJFX", "f", 0),
+        ],
     ),
 }
 
@@ -594,19 +722,26 @@ def _dispose_valid_jzd_table(scope: _Scope) -> None:
 
 
 def _iter_jzd(scope: _Scope, geometry_mode: str = "geojson"):
-    """界址点。有效性已由临时表保证（temp 行 = 通过租户+空间判定的点）。"""
+    """界址点。有效性已由临时表保证（temp 行 = 通过租户+空间判定的点）。
+
+    2026-11-25 补齐 NY/T 2539 表A.11 要素列：BSM/YSDM/JZDLX/DKBZ（source_dkbm
+    语义映射）/XZBZ/YZBZ（坐标值：XZBZ=北坐标=x、YZBZ=东坐标=y）。
+    """
     _ensure_valid_jzd_table(scope)
     m = SurveyJzdResult
     v = _VALID_JZD
     stmt = (
-        select(m.jzdh, m.jblx, m.bz, m.x, m.y)
+        select(m.bsm, m.ysdm, m.jzdh, m.jzdlx, m.jblx, m.source_dkbm, m.x, m.y)
         .select_from(m)
         .join(v, (v.c.jzdh == m.jzdh) & (v.c.tenant_code == m.tenant_code))
         .execution_options(**_YIELD)
     )
     for r in scope.db.execute(stmt):
-        x, y = r[3], r[4]  # x=北坐标(northing)、y=东坐标(easting)，见 _jzd_on_valid_dk_exists
-        row = {"JZDH": _s(r[0]), "JBLX": _s(r[1]), "BZ": _s(r[2])}
+        x, y = r[6], r[7]  # x=北坐标(northing)、y=东坐标(easting)，见 _jzd_on_valid_dk_exists
+        row = {
+            "BSM": r[0], "YSDM": _s(r[1]), "JZDH": _s(r[2]), "JZDLX": _s(r[3]),
+            "JBLX": _s(r[4]), "DKBZ": _s(r[5]), "XZBZ": _f(x), "YZBZ": _f(y),
+        }
         if x is not None and y is not None:
             fy, fx = float(y), float(x)
             if geometry_mode == "geojson":
@@ -623,6 +758,10 @@ def _iter_jzx(scope: _Scope, geometry_mode: str = "geojson"):
 
     注意 join 条件必须带 tenant_code（与界址点表的唯一键/临时表索引对齐），
     否则优化器可能退化成纯 jzdh join 的错误计划。
+
+    2026-11-25 补齐 NY/T 2539 表A.12 要素列：BSM/YSDM/JXXZ/JZXH/PLDWQLR
+    （neighbor_person）/PLDWZJR（neighbor_refer）/DKBM（source_dkbm）；
+    起止点号按规范名 QJZDH/ZJZDH 输出（库列 qdjzdh/zdjzdh）。
     """
     _ensure_valid_jzd_table(scope)
     z = SurveyJzxResult
@@ -630,7 +769,9 @@ def _iter_jzx(scope: _Scope, geometry_mode: str = "geojson"):
     vj2 = _VALID_JZD.alias()
     stmt = (
         select(
-            z.qdjzdh, z.zdjzdh, z.jzxlb, z.jzxwz, z.jzxsm,
+            z.bsm, z.ysdm, z.jzxz, z.jzxlb, z.jzxwz, z.jzxsm,
+            z.neighbor_person, z.neighbor_refer, z.jzxh,
+            z.qdjzdh, z.zdjzdh, z.source_dkbm,
             vj1.c.x, vj1.c.y, vj2.c.x, vj2.c.y,
         )
         .select_from(z)
@@ -639,10 +780,12 @@ def _iter_jzx(scope: _Scope, geometry_mode: str = "geojson"):
         .execution_options(**_YIELD)
     )
     for r in scope.db.execute(stmt):
-        x1, y1, x2, y2 = r[5], r[6], r[7], r[8]  # x=北、y=东（见 _jzd_on_valid_dk_exists）
+        x1, y1, x2, y2 = r[12], r[13], r[14], r[15]  # x=北、y=东（见 _jzd_on_valid_dk_exists）
         row = {
-            "QDJZDH": _s(r[0]), "ZDJZDH": _s(r[1]), "JZXLB": _s(r[2]),
-            "JZXWZ": _s(r[3]), "JZXSM": _s(r[4]),
+            "BSM": r[0], "YSDM": _s(r[1]), "JXXZ": _s(r[2]), "JZXLB": _s(r[3]),
+            "JZXWZ": _s(r[4]), "JZXSM": _s(r[5]), "PLDWQLR": _s(r[6]),
+            "PLDWZJR": _s(r[7]), "JZXH": _s(r[8]), "QJZDH": _s(r[9]),
+            "ZJZDH": _s(r[10]), "DKBM": _s(r[11]),
         }
         if None not in (x1, y1, x2, y2):
             fy1, fx1, fy2, fx2 = float(y1), float(x1), float(y2), float(x2)
@@ -658,9 +801,124 @@ def _iter_jzx(scope: _Scope, geometry_mode: str = "geojson"):
         yield row
 
 
+def _i(value):
+    """整数字段：varchar BSM / Decimal / int 统一收敛；不可解析返回 None。"""
+    if value is None or value == "":
+        return None
+    try:
+        return int(float(str(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _s_text(value):
+    """文本字段：bytes/Varbin 不序列化（保持 NULL），其余按 _s。"""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return None
+    return _s(value)
+
+
+def _convert_spec_row(fields, values):
+    row = {}
+    for (fname, kind, _ln), value in zip(fields, values):
+        if kind == "i":
+            row[fname] = _i(value)
+        elif kind == "f":
+            row[fname] = _f(value)
+        elif kind == "d":
+            row[fname] = _date8(value)
+        else:
+            row[fname] = _s_text(value)
+    return row
+
+
+# 规范补齐属性表：层名 → ORM 模型（列名 = 规范字段代码小写，1:1 对应）
+_SPEC_ATTR_MODELS = {
+    "LZHT": Lzht,
+    "QSLYZLFJ": Qslyzlfj,
+    "CBJYQZDJB": Cbjyqzdjb,
+    "CBJYQZ": Cbjyqz,
+    "CBJYQZ_QZBF": CbjyqzQzbf,
+    "CBJYQZ_QZHF": CbjyqzQzhf,
+    "CBJYQZ_QZZX": CbjyqzQzzx,
+}
+
+
+def _iter_spec_attr(scope: _Scope, name: str):
+    fields = _ATTR_TABLES[name]
+    model = _SPEC_ATTR_MODELS[name]
+    stmt = select(*[getattr(model, f[0].lower()) for f in fields]).execution_options(**_YIELD)
+    for r in scope.db.execute(stmt):
+        yield _convert_spec_row(fields, r)
+
+
+# 规范空间层：层名 → (落库表名, 几何列)。ORM 层与底图层（xzq/xzqjx/jbntbhq）
+# 统一走 raw SQL（模型未映射 Shape 列）；列按 information_schema 实际存在性解析。
+_SPEC_SPATIAL_TABLES = {
+    "KZD": ("kzd", "Shape"),
+    "XJXZQ": ("xzq", "SHAPE"),
+    "XJQY": ("xjqy", "Shape"),
+    "CJQY": ("cjqy", "Shape"),
+    "ZJQY": ("zjqy", "Shape"),
+    "QYJX": ("xzqjx", "SHAPE"),
+    "DZDW": ("dzdw", "Shape"),
+    "XZDW": ("xzdw", "Shape"),
+    "MZDW": ("mzdw", "Shape"),
+    "JBNTBHQ": ("jbntbhq", "Shape"),
+    "ZJ": ("zj", "Shape"),
+}
+
+
+def _iter_spec_spatial(scope: _Scope, name: str, geometry_mode: str):
+    fields = _SPATIAL_LAYERS[name][1]
+    table_name, geom_col = _SPEC_SPATIAL_TABLES[name]
+    # ⛔ PG 引号标识符区分大小写：存在性判断可归一化成大写，拼接必须用
+    # information_schema 里的实际存储名（新表小写 bsm、旧底图层大写 BSM、
+    # 几何列 Shape/SHAPE 混存）。统一 AS 规范字段名别名，映射读取按规范名。
+    actual: dict[str, str] = {}
+    for row in scope.db.execute(
+        text("SELECT column_name FROM information_schema.columns "
+             "WHERE table_schema='public' AND table_name=:t"),
+        {"t": table_name},
+    ):
+        actual[row[0].upper()] = row[0]
+    selects, names, kinds = [], [], []
+    for fname, kind, _ln in fields:
+        col = fname.upper()
+        if col in actual:
+            selects.append(f'"{actual[col]}" AS "{fname}"')
+        elif fname == "JBNTMJ" and "YJJBNTMJ" in actual:
+            # 改名升级库（原 yjjbntbhtb）没有 JBNTMJ，取三调字段 YJJBNTMJ
+            selects.append(f'"{actual["YJJBNTMJ"]}" AS "JBNTMJ"')
+        else:
+            selects.append(f'NULL AS "{fname}"')
+        names.append(fname)
+        kinds.append(kind)
+    gactual = actual.get(geom_col.upper())
+    gcol = f'"{gactual}"' if gactual else f'"{geom_col}"'
+    if geometry_mode == "wkt":
+        geo_expr = f'ST_AsText(ST_Force2D({gcol}))'
+    else:
+        geo_expr = f'ST_AsGeoJSON(ST_Force2D({gcol}))'
+    sql = text(
+        f'SELECT {", ".join(selects)}, {geo_expr} AS _geo FROM public.{table_name}'
+    )
+    for r in scope.db.execute(sql).mappings():
+        row = _convert_spec_row(fields, [r[n] for n in names])
+        geo = r["_geo"]
+        if geometry_mode == "geojson":
+            parsed = json.loads(geo) if geo else None
+            if parsed is not None:
+                parsed.pop("crs", None)
+            row[_GEOMETRY_KEY] = parsed
+        else:
+            row[_GEOMETRY_KEY] = geo
+        yield row
+
+
 def _layer_iterators(scope: _Scope, geometry_mode: str):
     """表名 -> 行迭代器（_ALL_LAYERS 顺序）。"""
-    return {
+    iters = {
         "CBF": _iter_cbf(scope),
         "FBF": _iter_fbf(scope),
         "CBF_JTCY": _iter_cbf_jtcy(scope),
@@ -670,6 +928,13 @@ def _layer_iterators(scope: _Scope, geometry_mode: str):
         "JZD": _iter_jzd(scope, geometry_mode),
         "JZX": _iter_jzx(scope, geometry_mode),
     }
+    for name in _ATTR_TABLES:
+        if name in _SPEC_ATTR_MODELS and name not in iters:
+            iters[name] = _iter_spec_attr(scope, name)
+    for name in _SPATIAL_LAYERS:
+        if name in _SPEC_SPATIAL_TABLES and name not in iters:
+            iters[name] = _iter_spec_spatial(scope, name, geometry_mode)
+    return iters
 
 
 # ---------------------------------------------------------------------------
@@ -1065,11 +1330,13 @@ def build_standard_export(
         "NY/T 2539 导出完成 export_no=%s type=%s region=%s counts=%s size=%d",
         export.export_no, export_type, region_code, counts, file_size,
     )
-    # 生成成功后清理中间产物目录（zip 内已有完整产物）
+    # 生成成功后清理中间产物目录（zip 内已有完整产物）。
+    # 清理失败不影响导出结果（与 _dispose_valid_jzd_table 同口径）：沙箱删除
+    # 守卫、文件占用等场景下导出本身已成功，不能因收尾清理回滚成败。
     try:
         shutil.rmtree(work_dir)
-    except OSError:
-        logger.warning("清理导出中间目录失败 %s", work_dir)
+    except Exception:
+        logger.warning("清理导出中间目录失败 %s", work_dir, exc_info=True)
 
     rel_path = f"data_exports/{export.id}/{file_name}"
     return rel_path, file_name, record_count, file_size

@@ -18,6 +18,7 @@ const MobileLayout = () => import("./layout/MobileLayout.vue");
 
 const MobileLoginView = () => import("./views/MobileLoginView.vue");
 const MobileTaskListView = () => import("./views/MobileTaskListView.vue");
+const MobileMapView = () => import("./views/MobileMapView.vue");
 const MobileTaskDetailView = () => import("./views/MobileTaskDetailView.vue");
 const MobileParcelView = () => import("./views/MobileParcelView.vue");
 const MobileAttachmentView = () => import("./views/MobileAttachmentView.vue");
@@ -38,6 +39,18 @@ export const mobileRoutes = [
     redirect: { name: "mobile-tasks" },
     meta: { requiresAuth: true },
     children: [
+      {
+        path: "map",
+        name: "mobile-map",
+        component: MobileMapView,
+        meta: {
+          requiresAuth: true,
+          permissions: ["contractors.view"],
+          mobileTitle: "地图",
+          mobileBack: false,
+          mobileNavbar: false, // 全屏地图，参考农地通：无导航栏、顶部不留白
+        },
+      },
       {
         path: "tasks",
         name: "mobile-tasks",

@@ -255,6 +255,67 @@
           </div>
         </div>
 
+        <div v-if="activeTool === 'tif'" class="gis-floating-panel gis-floating-panel--left secondary">
+          <div class="gis-floating-panel-title">{{ ui.tifTool }}</div>
+          <div class="gis-measure-actions">
+            <el-upload
+              :auto-upload="false"
+              :show-file-list="false"
+              accept=".tif,.tiff"
+              :on-change="onTifFileChange"
+              :disabled="tifLoading"
+            >
+              <el-button size="small" type="primary" :loading="tifLoading">{{ ui.tifPick }}</el-button>
+            </el-upload>
+          </div>
+          <div class="gis-hint">{{ ui.tifHint }}</div>
+
+          <!-- 服务器影像库 -->
+          <div class="gis-tif-server">
+            <div class="gis-tif-server-head">
+              <span class="gis-tif-server-title">服务器影像</span>
+              <button type="button" class="gis-tif-server-btn" @click="serverTif.refresh()">刷新</button>
+              <el-upload
+                v-if="serverTif.canManage.value"
+                :auto-upload="false"
+                :show-file-list="false"
+                accept=".tif,.tiff"
+                :on-change="onServerTifUpload"
+                :disabled="serverTif.uploading.value"
+              >
+                <button type="button" class="gis-tif-server-btn" :disabled="serverTif.uploading.value">
+                  {{ serverTif.uploading.value ? `上传中 ${serverTif.uploadProgress.value}%` : "上传到服务器" }}
+                </button>
+              </el-upload>
+            </div>
+            <div v-if="!serverTif.items.value.length" class="gis-hint">
+              服务器上还没有影像，可在控制中心转换并发布，或（有权限时）直接上传。
+            </div>
+            <div v-for="item in serverTif.items.value" :key="item.id" class="gis-layer-row gis-tif-row">
+              <span class="gis-tif-name" :title="`${item.name}（EPSG:${item.epsg ?? '未知'}，${item.hasOverviews ? '有金字塔' : '无金字塔'}）`">{{ item.name }}</span>
+              <span class="gis-tif-proj">EPSG:{{ item.epsg ?? '未知' }}</span>
+              <button type="button" class="gis-tif-remove" @click="loadServerTifToMap(item)">加载</button>
+              <button
+                v-if="serverTif.canManage.value"
+                type="button"
+                class="gis-tif-remove"
+                @click="removeServerTifFromLibrary(item)"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+
+          <div v-if="tifLayers.length" class="gis-tif-list">
+            <div v-for="item in tifLayers" :key="item.id" class="gis-layer-row gis-tif-row">
+              <input v-model="item.visible" type="checkbox" @change="syncTifVisibility(item)" />
+              <span class="gis-tif-name" :title="`${item.fileName}（${item.sourceProjectionCode}）`">{{ item.fileName }}</span>
+              <span class="gis-tif-proj">{{ item.sourceProjectionCode }}</span>
+              <button type="button" class="gis-tif-remove" @click="removeTifLayer(item.id)">{{ ui.tifRemove }}</button>
+            </div>
+          </div>
+        </div>
+
         <Transition name="gis-property-panel">
           <aside v-if="propertyPanelVisible" :key="propertyPanelKey" class="gis-property-panel" :style="propertyPanelDragStyle">
             <div class="gis-property-head" @pointerdown="startPropertyPanelDrag">
@@ -395,7 +456,7 @@
 <script setup>
 import "ol/ol.css";
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { ElMessage } from "element-plus";
 import Feature from "ol/Feature";
 import GeoJSON from "ol/format/GeoJSON";
@@ -425,6 +486,9 @@ import { fetchMapLayers } from "../api/mapLayer";
 import { fetchMapConfig } from "../api/system";
 import { basemapConfigs as fallbackBasemaps, vectorLayerConfigs as fallbackVectors } from "../config/mapLayers";
 import { sqmToMu, formatSqmsAsMu } from "../utils/areaUnits";
+import { createLocalTifLayer } from "../composables/useGisTifLayer";
+import { useServerTifLibrary } from "../composables/useServerTifLibrary";
+import { tifImageryFileUrl } from "../api/tifImagery";
 
 const ui = {
   reset: "\u590d\u4f4d",
@@ -515,7 +579,12 @@ const ui = {
   meters: "\u7c73",
   squareMeters: "\u5e73\u65b9\u7c73",
   unknown: "-",
-  ungrouped: "\u672a\u5206\u7ec4",
+  ungrouped: "未分组",
+  tifTool: "叠加 TIF",
+  tifPick: "选择 TIF 文件",
+  tifHint: "支持本地 .tif/.tiff 影像，直接在浏览器解析并叠加到底图之上，不经过 GeoServer。多波段影像自动取前 3 波段显示，NoData 自动透明。",
+  tifRemove: "移除",
+  tifFailed: "TIF 加载失败。",
 };
 
 const tools = [
@@ -539,9 +608,15 @@ const tools = [
   },
   {
     key: "query",
-    label: "\u67e5\u8be2",
+    label: "查询",
     icon:
       "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='5.5'/><path d='m16 16 4.2 4.2'/></svg>",
+  },
+  {
+    key: "tif",
+    label: "叠加TIF",
+    icon:
+      "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='5' width='18' height='14' rx='2'/><path d='m3 15 4.5-4.5 4 4L16 10l5 5'/><circle cx='9' cy='9' r='1.4' fill='currentColor' stroke='none'/></svg>",
   },
 ];
 
@@ -593,6 +668,7 @@ const changeTypeMap = {
   split_parcel: "地块分割",
   swap_parcels: "地块互换",
   transfer_parcels: "地块划转",
+  attach_parcel: "挂接地块",
   remove_parcel: "移除地块",
   split_household: "分户",
   merge_household: "并户",
@@ -639,7 +715,7 @@ async function loadMapConfig() {
   }
 }
 
-const activeTool = ref("layers");
+const activeTool = ref("");
 const activeBasemap = ref("image");
 const collapseLayerPanel = ref(true);
 const measureMode = ref("distance");
@@ -2121,6 +2197,102 @@ function syncLayerVisibility(layer) {
   });
 }
 
+// ---- 本地/服务器 TIF 叠加 ----
+const tifLayers = ref([]);
+const tifLoading = ref(false);
+let tifSeq = 0;
+
+async function addTifToMap(fileOrUrl, name, { loadingRef } = {}) {
+  if (!mapRef.value) return;
+  const busy = loadingRef ?? tifLoading;
+  busy.value = true;
+  try {
+    const viewProjectionCode = mapRef.value.getView().getProjection().getCode() || "EPSG:3857";
+    const result = await createLocalTifLayer(fileOrUrl, { viewProjectionCode, name });
+    const entry = {
+      id: `tif_${Date.now()}_${tifSeq++}`,
+      fileName: result.fileName,
+      sourceProjectionCode: result.sourceProjectionCode,
+      layer: result.layer,
+      visible: true,
+    };
+    tifLayers.value.push(entry);
+    // 插到所有底图之上、业务图层之下（避免盖住承包地块矢量）
+    mapRef.value.getLayers().insertAt(basemapLayerInstances.size, result.layer);
+    if (result.extent) {
+      mapRef.value.getView().fit(result.extent, { padding: [40, 40, 40, 40], maxZoom: 19 });
+    }
+    ElMessage.success(`已加载 ${result.fileName}（${result.sourceProjectionCode}）`);
+    // 无内嵌金字塔（含 GDAL 外挂 .ovr——浏览器读不到）时提示先转金字塔版，否则低缩放渲染很慢
+    if (result.hasOverviews === false) {
+      ElMessage({
+        type: "warning",
+        message: `${result.fileName} 没有内嵌金字塔，低缩放浏览会明显卡顿。请在「系统控制中心 → TIF 金字塔转换」处理后再叠加。`,
+        duration: 8000,
+      });
+    }
+  } catch (error) {
+    console.error("TIF 加载失败:", error);
+    ElMessage.error(error?.message || ui.tifFailed);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onTifFileChange(uploadFile) {
+  const file = uploadFile?.raw;
+  if (!file || tifLoading.value || !mapRef.value) return;
+  await addTifToMap(file);
+}
+
+// ---- 服务器影像库 ----
+const serverTif = useServerTifLibrary();
+const serverTifLoading = ref(false);
+
+watch(activeTool, (tool) => {
+  if (tool === "tif") serverTif.load();
+});
+
+function onServerTifUpload(uploadFile) {
+  const file = uploadFile?.raw;
+  if (!file) return;
+  serverTif.upload(file);
+}
+
+async function loadServerTifToMap(item) {
+  if (serverTifLoading.value) return;
+  await addTifToMap(tifImageryFileUrl(item.id), item.name, { loadingRef: serverTifLoading });
+}
+
+async function removeServerTifFromLibrary(item) {
+  const ok = await serverTif.remove(item);
+  if (!ok) return;
+  // 影像被删时把地图上已加载的对应图层一并移除
+  const entry = tifLayers.value.find((t) => t.fileName === item.name);
+  if (entry) removeTifLayer(entry.id);
+}
+
+function syncTifVisibility(item) {
+  item.layer?.setVisible(item.visible);
+}
+
+function removeTifLayer(id) {
+  const index = tifLayers.value.findIndex((item) => item.id === id);
+  if (index < 0) return;
+  const [entry] = tifLayers.value.splice(index, 1);
+  if (entry?.layer) {
+    mapRef.value?.removeLayer(entry.layer);
+    entry.layer.getSource()?.dispose?.();
+  }
+}
+
+function disposeTifLayers() {
+  tifLayers.value.forEach((entry) => {
+    entry.layer?.getSource?.()?.dispose?.();
+  });
+  tifLayers.value = [];
+}
+
 function toggleTool(key) {
   activeTool.value = activeTool.value === key ? "" : key;
   if (activeTool.value !== "measure") {
@@ -2430,6 +2602,7 @@ onBeforeUnmount(() => {
   clearMeasureInteraction();
   clearLabelInteraction();
   stopPropertyPanelDrag();
+  disposeTifLayers();
   if (mapRef.value) {
     mapRef.value.setTarget(undefined);
   }

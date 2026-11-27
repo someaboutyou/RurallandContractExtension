@@ -52,6 +52,7 @@ def update_user(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("users.manage")),
 ):
+    """更新用户信息。"""
     return {"data": user_service.update_user(db, user_id, payload.model_dump(), current_user)}
 
 
@@ -63,6 +64,7 @@ def reset_password(
     current_user: User = Depends(require_permission("users.manage")),
 ):
     # ⛔ 审计 M3：重置密码 = 潜在提权链入口，禁止非平台管理员动平台管理员账号
+    """管理员重置用户密码。"""
     user_service.reset_password(db, user_id, payload.password, current_user)
     return {"data": {"success": True}}
 
@@ -73,5 +75,6 @@ def delete_user(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("users.manage")),
 ):
+    """删除用户。"""
     user_service.delete_user(db, user_id, operator_id=current_user.id, operator=current_user)
     return {"data": {"success": True}}

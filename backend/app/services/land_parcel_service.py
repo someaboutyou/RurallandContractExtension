@@ -559,6 +559,67 @@ class LandParcelService:
             )
         return {"items": items, "total": total, "page": page, "pageSize": page_size}
 
+    def get_orphan_parcels(
+        self,
+        db: Session,
+        page: int,
+        page_size: int,
+        keyword: str | None,
+        current_user: User,
+    ) -> dict:
+        """未挂接到任何承包户的地块（结果态）。
+
+        「承包地块」树形清单以承包方结果表为主表驱动，地块行
+        （survey_dk_result）若没有任何现势关系行（survey_cbdkxx_result，
+        非 removed / split_source）则在该页面完全不可见 —— 本接口把这些
+        "孤儿地块"兜底列出，供「挂接到承包户」恢复归属。
+        """
+        from sqlalchemy import exists as sa_exists
+
+        has_active_relation = sa_exists(
+            select(SurveyCbdkxxResult.id).where(
+                SurveyCbdkxxResult.dkbm == SurveyDkResult.dkbm,
+                SurveyCbdkxxResult.result_status.notin_(("removed", "split_source")),
+            )
+        )
+        conditions = [
+            SurveyDkResult.result_status != "removed",
+            ~has_active_relation,
+        ]
+        if keyword:
+            pattern = f"%{keyword.strip()}%"
+            conditions.append(
+                or_(SurveyDkResult.dkbm.ilike(pattern), SurveyDkResult.dkmc.ilike(pattern))
+            )
+
+        count_stmt = select(func.count(SurveyDkResult.id)).where(*conditions)
+        total = db.scalar(count_stmt) or 0
+        rows = db.scalars(
+            select(SurveyDkResult)
+            .where(*conditions)
+            .order_by(SurveyDkResult.dkbm.asc(), SurveyDkResult.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+
+        items = []
+        for row in rows:
+            items.append(
+                {
+                    "dkbm": row.dkbm,
+                    "dkmc": row.dkmc,
+                    "imageNumber": getattr(row, "image_number", None),
+                    "scmj": str(row.scmj) if row.scmj is not None else None,
+                    "dklb": row.dklb,
+                    "tdlylx": row.tdlylx,
+                    "sfjbnt": row.sfjbnt,
+                    "dkbzxx": row.dkbzxx,
+                    "zjrxm": row.zjrxm,
+                    "resultStatus": row.result_status,
+                }
+            )
+        return {"items": items, "total": total, "page": page, "pageSize": page_size}
+
     def get_nearby_survey_parcels(
         self,
         db: Session,

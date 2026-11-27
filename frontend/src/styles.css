@@ -117,17 +117,47 @@ a {
 }
 
 .brand-title {
-  font-size: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 18px;
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.brand-ai-badge {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.4;
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--topbar-accent, #5f7f44), color-mix(in srgb, var(--topbar-accent, #5f7f44) 55%, #2f8f83));
 }
 
 .brand-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-top: 4px;
   font-size: 12px;
   font-weight: 600;
   color: color-mix(in srgb, var(--topbar-text, #243325) 52%, transparent);
+}
+
+.brand-vendor {
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: color-mix(in srgb, var(--topbar-accent, #5f7f44) 78%, var(--topbar-text, #243325));
+}
+
+.brand-subtitle-divider {
+  width: 1px;
+  height: 10px;
+  background: color-mix(in srgb, var(--topbar-text, #243325) 28%, transparent);
 }
 
 .primary-nav {
@@ -1212,8 +1242,9 @@ a {
 
 .gis-floating-toolbar {
   position: absolute;
-  top: 58px;
-  left: 12px;
+  /* 与搜索框同行：紧跟在 .gis-search-dock（宽 min(600px, calc(100% - 330px))）右侧，垂直居中 */
+  top: 16px;
+  left: calc(12px + min(600px, calc(100% - 330px)) + 8px);
   z-index: 3;
   display: flex;
   gap: 4px;
@@ -1460,6 +1491,45 @@ a {
   border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.1);
   color: #eef7ff;
+}
+
+.gis-tif-list {
+  display: grid;
+  gap: 6px;
+}
+
+.gis-tif-row {
+  justify-content: space-between;
+}
+
+.gis-tif-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.gis-tif-proj {
+  flex-shrink: 0;
+  color: rgba(232, 245, 255, 0.66);
+  font-size: 11px;
+}
+
+.gis-tif-remove {
+  flex-shrink: 0;
+  border: none;
+  border-radius: 6px;
+  padding: 2px 8px;
+  background: rgba(245, 108, 108, 0.18);
+  color: #ff9d9d;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.gis-tif-remove:hover {
+  background: rgba(245, 108, 108, 0.32);
 }
 
 .gis-measure-result,
@@ -2268,8 +2338,9 @@ a {
   overflow: hidden;
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 1.2fr 420px;
+  grid-template-columns: 1.1fr 730px;
   align-items: center;
+  justify-content: center;
   gap: 20px;
   padding: 28px;
   background-color: #00244d;
@@ -2365,7 +2436,9 @@ a {
 
 @media (prefers-reduced-motion: reduce) {
   .login-shell::after,
-  .login-light-line {
+  .login-light-line,
+  .wechat-side.is-shaking,
+  .brand-name .ai-plus {
     animation: none;
   }
 
@@ -2378,30 +2451,207 @@ a {
   position: relative;
   z-index: 1;
   padding: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
   color: #ffffff;
+}
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   text-shadow: 0 2px 14px rgba(0, 18, 48, 0.55);
 }
 
-.login-hero h1 {
-  margin: 14px 0;
-  max-width: 640px;
-  font-size: 48px;
-  line-height: 1.1;
+.brand-logo {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow:
+    0 6px 22px rgba(0, 10, 36, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.35);
 }
 
-.login-hero p {
-  max-width: 620px;
-  color: rgba(255, 255, 255, 0.88);
-  line-height: 1.8;
-  font-size: 16px;
+.brand-name {
+  display: flex;
+  align-items: center;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.brand-name .ai-plus {
+  font-family: Arial, "Helvetica Neue", sans-serif;
+  font-style: italic;
+  font-weight: 800;
+  font-size: 1.12em;
+  margin-right: 10px;
+  letter-spacing: 0;
+  color: #ffd97a;
+  animation: ai-pulse 2.6s ease-in-out infinite;
+}
+
+.brand-name .ai-plus i {
+  font-style: inherit;
+  color: #8fe3b0;
+}
+
+@keyframes ai-pulse {
+  0%,
+  100% {
+    text-shadow: 0 0 10px rgba(255, 217, 122, 0.4);
+  }
+  50% {
+    text-shadow:
+      0 0 20px rgba(255, 217, 122, 0.85),
+      0 0 34px rgba(143, 227, 176, 0.4);
+  }
+}
+
+.login-footer {
+  position: absolute;
+  z-index: 1;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: rgba(209, 241, 255, 0.72);
+  font-size: 13px;
+  letter-spacing: 0.16em;
+  text-shadow: 0 2px 10px rgba(0, 18, 48, 0.55);
+}
+
+.login-footer img {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.brand-desc {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-desc-main {
+  font-size: 15px;
+  letter-spacing: 0.1em;
+  color: rgba(238, 251, 255, 0.92);
+  text-shadow: 0 2px 14px rgba(0, 18, 48, 0.55);
+}
+
+.brand-desc-tags {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-desc-tags span {
+  padding: 4px 12px;
+  border: 1px solid rgba(49, 224, 255, 0.42);
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: rgba(209, 241, 255, 0.85);
+  background: rgba(5, 53, 104, 0.5);
+}
+
+.wechat-side {
+  position: relative;
+  flex: 0 0 270px;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: #ffffff;
+  box-shadow:
+    0 24px 60px rgba(0, 10, 36, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.wechat-qrcode {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.wechat-side.is-shaking {
+  animation: wechat-shake 0.7s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@keyframes wechat-shake {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+    box-shadow: 0 24px 60px rgba(0, 10, 36, 0.48);
+  }
+  10%,
+  50%,
+  90% {
+    transform: translateX(-10px) rotate(-1.5deg);
+  }
+  30%,
+  70% {
+    transform: translateX(10px) rotate(1.5deg);
+  }
+  15%,
+  55% {
+    box-shadow:
+      0 0 0 2px rgba(245, 108, 108, 0.85),
+      0 0 28px rgba(245, 108, 108, 0.55),
+      0 24px 60px rgba(0, 10, 36, 0.48);
+  }
+}
+
+.wechat-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 1px solid rgba(240, 165, 0, 0.55);
+  border-radius: 8px;
+  background: rgba(70, 45, 0, 0.35);
+  color: #ffd97a;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.wechat-hint-text {
+  letter-spacing: 0.04em;
+}
+
+.wechat-hint-fade-enter-active {
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.wechat-hint-fade-enter-from {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.login-right {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 20px;
 }
 
 .login-card {
   position: relative;
-  z-index: 1;
   overflow: hidden;
+  flex: none;
+  width: 420px;
   padding: 24px;
-  transform: translateX(-330px);
   border: 1px solid rgba(49, 224, 255, 0.42);
   border-radius: var(--radius-xl);
   color: #eefbff;
@@ -3192,6 +3442,7 @@ a {
 
   .gis-floating-toolbar {
     top: 210px;
+    left: 12px;
     right: 18px;
     flex-wrap: wrap;
   }
@@ -3940,16 +4191,23 @@ a {
     padding: 24px;
   }
 
-  .login-card {
-    transform: none;
+  .login-right {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .wechat-side {
+    flex: 0 0 auto;
+    width: 280px;
+    height: 420px;
   }
 
   .login-hero {
     padding: 12px 0;
   }
 
-  .login-hero h1 {
-    font-size: 34px;
+  .brand-name {
+    font-size: 24px;
   }
 
   .request-summary-grid {
@@ -4053,8 +4311,17 @@ a {
     padding: 16px;
   }
 
-  .login-hero h1 {
-    font-size: 28px;
+  .brand-row {
+    gap: 12px;
+  }
+
+  .brand-logo {
+    width: 56px;
+    height: 56px;
+  }
+
+  .brand-name {
+    font-size: 22px;
   }
 
   .request-detail-head,
@@ -4254,3 +4521,18 @@ a {
   color: var(--text);
   word-break: break-all;
 }
+
+/* GIS 页叠加TIF面板：服务器影像库 */
+.gis-tif-server { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.14); }
+.gis-tif-server-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.gis-tif-server-title { font-size: 12px; color: #929dad; }
+.gis-tif-server-btn {
+  background: rgba(255, 255, 255, 0.1);
+  color: #eef7ff;
+  border: none;
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.gis-tif-server-btn:disabled { opacity: 0.5; cursor: not-allowed; }

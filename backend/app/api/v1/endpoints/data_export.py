@@ -70,6 +70,7 @@ def download_data_export(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(_EXPORT_PERM)),
 ):
+    """下载数据导出记录的成果文件。"""
     export = db.get(DataExport, export_id)
     if export is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="导出记录不存在")
@@ -120,6 +121,7 @@ def delete_data_export(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission(_EXPORT_PERM)),
 ):
+    """删除数据导出记录。"""
     try:
         data_export_service.delete_export(db, export_id, current_user)
     except KeyError:

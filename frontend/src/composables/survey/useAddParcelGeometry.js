@@ -23,7 +23,7 @@ export function useAddParcelGeometry(ctx) {
   const {
     mapRef, mapReady, initMap, clearSelection,
     draftSource, geoJsonFormat,
-    stopDraw, ensureDraftLayer, ensureSnap,
+    stopDraw, ensureDraftLayer, ensureSnap, loadSnapParcels,
     writeDraftGeometry, writeCurrentDraftGeometry, fitToDraftGeometry,
   } = draftMap;
 
@@ -150,6 +150,8 @@ export function useAddParcelGeometry(ctx) {
     ensureDraftLayer();
     mapRef.value?.updateSize();
     await startDrawMode();
+    // 异步拉周边地块矢量供捕捉（不阻塞绘制；瓦片上的邻户地没有矢量，必须单独拉）
+    loadSnapParcels(props.batchId, props.contractorUid);
     ElMessage.info("请直接在地图上绘制新增地块，或上传 SHP 图形");
   }
 

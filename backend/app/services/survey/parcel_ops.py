@@ -1037,12 +1037,12 @@ class SurveyServiceParcelOpsMixin:
     def analyze_basic_farmland(self, db: Session, payload: dict, current_user: User) -> dict:
         """基本农田分析（对齐 CS 版初始数据-基本农田）。
 
-        以勾选地块与永久基本农田保护图斑（``yjjbntbhtb``）做空间相交分析：
+        以勾选地块与永久基本农田保护图斑（``jbntbhq``）做空间相交分析：
         相交 → 是否基本农田 = 是（1），否则 = 否（0）。
         """
-        layer_total = db.scalar(text('SELECT count(*) FROM public.yjjbntbhtb')) or 0
+        layer_total = db.scalar(text('SELECT count(*) FROM public.jbntbhq')) or 0
         layer_srid = db.scalar(
-            text('SELECT ST_SRID("Shape") FROM public.yjjbntbhtb WHERE "Shape" IS NOT NULL LIMIT 1')
+            text('SELECT ST_SRID("Shape") FROM public.jbntbhq WHERE "Shape" IS NOT NULL LIMIT 1')
         )
         if not layer_total or layer_srid is None:
             raise HTTPException(
@@ -1096,7 +1096,7 @@ class SurveyServiceParcelOpsMixin:
             intersects = db.scalar(
                 text(
                     'SELECT EXISTS ('
-                    '  SELECT 1 FROM public.yjjbntbhtb b '
+                    '  SELECT 1 FROM public.jbntbhq b '
                     '  WHERE b."Shape" IS NOT NULL AND ST_Intersects('
                     '    CASE '
                     '      WHEN :layer_srid = 0 THEN ST_SetSRID(b."Shape", :target_srid) '
@@ -1114,7 +1114,8 @@ class SurveyServiceParcelOpsMixin:
                 },
             )
             processed += 1
-            new_value = "1" if intersects else "0"
+            # NY/T 2539 C.19 是否代码表：1=是，2=否（旧写 '0' 不在国标值域）
+            new_value = "1" if intersects else "2"
             if new_value == "1":
                 yes_count += 1
             else:
@@ -1369,6 +1370,139 @@ class SurveyServiceParcelOpsMixin:
             )
         self.add_parcel(db, batch_id, contractor_uid, payload, current_user, commit=commit)
         return {"dkbm": dkbm, "alreadyPersisted": False}
+
+    def attach_orphan_parcels(
+        self,
+        db: Session,
+        batch_id: int,
+        contractor_uid: str,
+        payload: dict,
+        current_user: User,
+        commit: bool = True,
+    ) -> dict:
+        """把未挂接任何承包户的地块挂到本户名下（建库中心「承包地块」兜底入口）。
+
+        与 add_parcel 的差别：地块行（survey_dk_result）**已存在**，只补关系行
+        （survey_cbdkxx_result），不新增地块、不动地块行 —— 关系行按 add_parcel
+        同款写法落库（result_status="added"，可被差异/变更链路识别）。
+        误挂接可走既有「移除地块」（remove_parcel）撤回，该链路自带 rollback。
+        """
+        batch = self._ensure_batch(db, batch_id)
+        if batch.status == "finished":
+            raise HTTPException(400, "invalid operation")
+        result = self._get_result(db, batch_id, contractor_uid)
+        if result.survey_status == "confirmed" or getattr(result, "is_locked", False):
+            raise HTTPException(400, "invalid operation")
+        data_access_service.ensure_code_in_scope(current_user, result.cbfbm, detail="out of scope")
+        # 任务归属：只有名下有这一户的人（或批次创建人 / 管理员）能改。
+        self.ensure_task_write_permission(db, batch, result, current_user)
+        now = datetime.now(timezone.utc)
+
+        dkbms = [str(code).strip() for code in (payload.get("dkbms") or []) if str(code).strip()]
+        reason = payload.get("reason") or "挂接未归属地块"
+        if not dkbms:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="请先勾选要挂接的地块")
+        if len(dkbms) != len(set(dkbms)):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="挂接地块不能重复选择")
+
+        # 先整批校验、再统一落库（全有或全无，不做半截挂接）：
+        # 每块地必须 ① 地块行存在且未移除 ② 无现势关系行（否则视为已被占用）。
+        dk_by_dkbm: dict[str, SurveyDkResult] = {}
+        occupied: list[str] = []
+        for dkbm in dkbms:
+            dk = db.scalars(
+                select(SurveyDkResult).where(
+                    SurveyDkResult.dkbm == dkbm,
+                    SurveyDkResult.result_status != "removed",
+                )
+                .order_by(SurveyDkResult.id.desc())
+                .limit(1)
+            ).first()
+            if dk is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"地块 {dkbm} 不存在或已移除，无法挂接",
+                )
+            owner = db.scalars(
+                select(SurveyCbdkxxResult.cbfbm).where(
+                    SurveyCbdkxxResult.dkbm == dkbm,
+                    SurveyCbdkxxResult.result_status.notin_(("removed", "split_source")),
+                )
+                .limit(1)
+            ).first()
+            if owner is not None:
+                occupied.append(f"{dkbm}({owner})")
+                continue
+            dk_by_dkbm[dkbm] = dk
+        if occupied:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"以下地块已归属其他承包方，无法挂接：{'、'.join(occupied)}",
+            )
+        if not dk_by_dkbm:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="没有可挂接的地块")
+
+        # fbfbm 口径与 add_parcel 一致：沿用本户现有关联行，保底 cbfbm 前 14 位。
+        fbfbm = db.scalars(
+            select(SurveyCbdkxxResult.fbfbm).where(
+                SurveyCbdkxxResult.cbfbm == result.cbfbm,
+                SurveyCbdkxxResult.result_status != "removed",
+            ).limit(1)
+        ).first() or (result.cbfbm[:14] if result.cbfbm else "")
+
+        attached: list[dict] = []
+        for dkbm, dk in dk_by_dkbm.items():
+            scmj = dk.scmj if dk.scmj is not None else Decimal("0")
+            # htmj（合同面积·㎡）缺合同概念，先按实测面积占位；htmjm（亩）同步换算，
+            # 与 add_parcel 的换算口径一致，后续可在属性编辑里修正。
+            htmjm_mu = (Decimal(str(scmj)) / Decimal(str(SQM_PER_MU))).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            cbdkxx = SurveyCbdkxxResult(
+                parcel_info_uid=str(uuid4()),
+                dkbm=dkbm,
+                fbfbm=fbfbm,
+                cbfbm=result.cbfbm,
+                cbjyqqdfs="001",
+                htmj=scmj,
+                cbhtbm="",
+                lzhtbm=None,
+                cbjyqzbm="",
+                htmjm=htmjm_mu,
+                sfqqqg=None,
+                survey_status="surveyed",
+                result_status="added",
+                is_changed=True,
+                change_type="attach_parcel",
+                change_reason=reason,
+                initialized_at=now,
+            )
+            db.add(cbdkxx)
+            attached.append({"dkbm": dkbm, "scmj": str(scmj)})
+
+        record = self._create_change_record(
+            db, batch_id, contractor_uid, result.cbfbm,
+            change_type="attach_parcel",
+            before_summary={"attached_dkbms": [item["dkbm"] for item in attached]},
+            after_summary={"to_cbfbm": result.cbfbm},
+            reason=reason,
+            current_user=current_user, now=now,
+        )
+        db.flush()
+
+        task = self._get_task(db, batch_id, contractor_uid)
+        if task:
+            task.has_change = True
+            task.change_count = (task.change_count or 0) + 1
+            task.investigated_at = now
+
+        result.investigated_at = now
+        if not commit:
+            db.flush()
+            return {"queued": True, "attached": attached, "changeId": record.id}
+        self._rebuild_contractor_diffs(db, batch_id, [contractor_uid], change_ids={contractor_uid: None})
+        db.commit()
+        return {"attached": attached}
 
     def _prepare_split_generated_parcels(
         self,

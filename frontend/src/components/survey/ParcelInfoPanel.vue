@@ -195,6 +195,27 @@
               :value="opt.value"
             />
           </el-select>
+          <el-button size="small" @click="openTifDialog">叠加TIF</el-button>
+          <input
+            ref="tifInputRef"
+            type="file"
+            accept=".tif,.tiff"
+            multiple
+            hidden
+            @change="handleTifFiles"
+          />
+        </div>
+        <div v-if="mapTifLayers.length" class="tif-overlay-list">
+          <div v-for="t in mapTifLayers" :key="t.id" class="tif-overlay-row" :title="`${t.name}（${t.epsg}）`">
+            <el-checkbox
+              :model-value="t.visible"
+              size="small"
+              @change="(v) => dialogMap.toggleLocalTif(t.id, v)"
+            />
+            <span class="tif-overlay-name">{{ t.name }}</span>
+            <span class="tif-overlay-epsg">{{ t.epsg }}</span>
+            <button class="tif-overlay-remove" type="button" @click="dialogMap.removeLocalTif(t.id)">×</button>
+          </div>
         </div>
 
         <div v-if="addModeActive" class="map-add-overlay">
@@ -382,7 +403,7 @@
               <el-form-item label="是否基本农田">
                 <el-select v-model="selectedParcel.sfjbnt" style="width: 100%" clearable>
                   <el-option label="是" value="1" />
-                  <el-option label="否" value="0" />
+                  <el-option label="否" value="2" />
                 </el-select>
               </el-form-item>
             </div>
@@ -657,6 +678,83 @@
       :can-manage="canManage"
       @saved="handleBoundarySaved"
     />
+
+    <!-- 叠加TIF：本地文件 / 服务器影像 双入口 -->
+    <el-dialog
+      v-model="tifDialogVisible"
+      title="叠加 TIF 影像"
+      width="560px"
+      :append-to-body="true"
+      :close-on-click-modal="false"
+    >
+      <el-tabs>
+        <el-tab-pane label="本地文件">
+          <div class="tif-dialog-local">
+            <el-button type="primary" @click="triggerTifPick">选择本地 .tif 文件</el-button>
+            <p class="tif-dialog-hint">
+              影像仅在当前浏览器解析叠加，不上传。没有内嵌金字塔的影像低缩放浏览会卡顿，
+              建议先在「系统控制中心 → TIF 金字塔转换」处理后使用或发布到服务器。
+            </p>
+          </div>
+        </el-tab-pane>
+        <el-tab-pane :label="`服务器影像（${serverTifLibrary.items.value.length}）`">
+          <div class="tif-dialog-server">
+            <div class="tif-dialog-server-actions">
+              <el-button size="small" :loading="serverTifLibrary.loading.value" @click="serverTifLibrary.refresh()">
+                刷新
+              </el-button>
+              <el-button
+                v-if="serverTifLibrary.canManage.value"
+                size="small"
+                type="primary"
+                :loading="serverTifLibrary.uploading.value"
+                @click="triggerTifUpload"
+              >
+                上传到服务器
+              </el-button>
+              <input
+                ref="tifUploadInputRef"
+                type="file"
+                accept=".tif,.tiff"
+                hidden
+                @change="uploadServerTif"
+              />
+            </div>
+            <el-progress
+              v-if="serverTifLibrary.uploading.value"
+              :percentage="serverTifLibrary.uploadProgress.value"
+              :stroke-width="8"
+            />
+            <div v-loading="serverTifLibrary.loading.value" class="tif-dialog-server-list">
+              <div v-if="!serverTifLibrary.items.value.length" class="tif-dialog-empty">
+                服务器上还没有影像。可在控制中心转换并发布，或（有权限时）直接上传。
+              </div>
+              <div v-for="item in serverTifLibrary.items.value" :key="item.id" class="tif-server-row" :title="item.name">
+                <span class="tif-server-name">{{ item.name }}</span>
+                <span class="tif-server-meta">EPSG:{{ item.epsg ?? "?" }}</span>
+                <span class="tif-server-meta">{{ formatTifSize(item.sizeBytes) }}</span>
+                <el-tag :type="item.hasOverviews ? 'success' : 'warning'" size="small">
+                  {{ item.hasOverviews ? "有金字塔" : "无金字塔" }}
+                </el-tag>
+                <el-button size="small" type="primary" link @click="loadServerTif(item)">加载</el-button>
+                <el-button
+                  v-if="serverTifLibrary.canManage.value"
+                  size="small"
+                  type="danger"
+                  link
+                  @click="removeServerTif(item)"
+                >
+                  删除
+                </el-button>
+              </div>
+            </div>
+            <p class="tif-dialog-hint">
+              服务器影像按需分块加载（HTTP Range），多人共用一份，无需每台电脑拷贝。
+            </p>
+          </div>
+        </el-tab-pane>
+      </el-tabs>
+    </el-dialog>
   </div>
 </template>
 
@@ -667,6 +765,8 @@ import { ElMessage } from "element-plus";
 import AddParcelDialog from "./AddParcelDialog.vue";
 import BoundaryMaintainDialog from "./BoundaryMaintainDialog.vue";
 import { useDialogMap } from "../../composables/useDialogMap";
+import { useServerTifLibrary } from "../../composables/useServerTifLibrary";
+import { tifImageryFileUrl } from "../../api/tifImagery";
 import { useDictionary } from "../../composables/useDictionary";
 import { useParcelDraftMap } from "../../composables/survey/useParcelDraftMap";
 import { useSplitParcel } from "../../composables/survey/useSplitParcel";
@@ -740,6 +840,113 @@ function handleFullscreenKeydown(event) {
 const dialogMap = useDialogMap(mapRoot);
 const draftMap = useParcelDraftMap(mapRoot, dialogMap);
 const { activeBasemap, basemapOptions } = draftMap;
+
+// --- 本地 TIF 影像叠加（依据影像绘制/核对地块） ---
+const tifInputRef = ref(null);
+const mapTifLayers = dialogMap.tifLayers;
+
+function triggerTifPick() {
+  tifInputRef.value?.click();
+}
+
+/** TIF 加载后定位视图：优先定位「影像 ∩ 本户地块」的交集范围，
+ * 交集无效（影像与本户不重叠）时才退回整幅影像范围。 */
+function fitToTifExtent(tifExtent) {
+  const map = dialogMap.mapRef.value;
+  if (!map || !tifExtent) return;
+  const parcelExtent = dialogMap.parcelSource.getExtent();
+  let target = tifExtent;
+  if (parcelExtent && parcelExtent[0] !== Infinity) {
+    const inter = [
+      Math.max(tifExtent[0], parcelExtent[0]),
+      Math.max(tifExtent[1], parcelExtent[1]),
+      Math.min(tifExtent[2], parcelExtent[2]),
+      Math.min(tifExtent[3], parcelExtent[3]),
+    ];
+    if (inter[0] < inter[2] && inter[1] < inter[3]) target = inter;
+  }
+  map.getView().fit(target, { padding: [50, 50, 50, 50], maxZoom: 18, duration: 300 });
+}
+
+async function handleTifFiles(event) {
+  const files = Array.from(event.target.files || []);
+  event.target.value = "";
+  if (!files.length) return;
+  tifDialogVisible.value = false;
+  for (const file of files) {
+    try {
+      const meta = await dialogMap.addTif(file);
+      ElMessage.success(`已加载 ${meta.name}（${meta.epsg}）`);
+      // 无内嵌金字塔（含 GDAL 外挂 .ovr——浏览器读不到）时提示先转金字塔版，否则低缩放渲染很慢
+      if (meta.hasOverviews === false) {
+        ElMessage({
+          type: "warning",
+          message: `${meta.name} 没有内嵌金字塔，低缩放浏览会明显卡顿。请在「系统控制中心 → TIF 金字塔转换」处理后再叠加。`,
+          duration: 8000,
+        });
+      }
+      fitToTifExtent(meta.extent);
+    } catch (e) {
+      console.error("TIF 加载失败:", e);
+      ElMessage.error(e?.message || "TIF 加载失败");
+    }
+  }
+}
+
+// --- 服务器影像库（叠加TIF 可选服务器侧影像） ---
+const tifDialogVisible = ref(false);
+const tifUploadInputRef = ref(null);
+const serverTifLibrary = useServerTifLibrary();
+
+function openTifDialog() {
+  tifDialogVisible.value = true;
+  serverTifLibrary.load();
+}
+
+function triggerTifUpload() {
+  tifUploadInputRef.value?.click();
+}
+
+async function loadServerTif(item) {
+  tifDialogVisible.value = false;
+  try {
+    const meta = await dialogMap.addTif(tifImageryFileUrl(item.id), item.name);
+    ElMessage.success(`已加载 ${meta.name}（${meta.epsg}）`);
+    fitToTifExtent(meta.extent);
+  } catch (e) {
+    console.error("服务器影像加载失败:", e);
+    ElMessage.error(e?.message || "服务器影像加载失败");
+  }
+}
+
+async function uploadServerTif(event) {
+  const files = Array.from(event.target.files || []);
+  event.target.value = "";
+  if (!files.length) return;
+  await serverTifLibrary.upload(files[0]);
+}
+
+async function removeServerTif(item) {
+  const ok = await serverTifLibrary.remove(item);
+  if (!ok) return;
+  // 影像被删时把地图上已加载的对应图层一并移除
+  const layer = dialogMap.mapRef.value
+    ?.getLayers()
+    .getArray()
+    .find((l) => l.get("title") === item.name && l.get("isLocalTif"));
+  if (layer) {
+    dialogMap.mapRef.value.removeLayer(layer);
+    layer.getSource()?.dispose?.();
+  }
+  dialogMap.tifLayers.value = dialogMap.tifLayers.value.filter((t) => t.name !== item.name);
+}
+
+function formatTifSize(sizeBytes) {
+  if (!sizeBytes) return "-";
+  if (sizeBytes >= 1024 * 1024 * 1024) return `${(sizeBytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+  return `${Math.round(sizeBytes / 1024 / 1024)} MB`;
+}
+
 
 // --- Shared computed (defined before composables to avoid circular refs) ---
 const toolModeActive = computed(() => addModeActive.value || splitModeActive.value);
@@ -1222,7 +1429,39 @@ onBeforeUnmount(() => {
 .parcel-map-container.is-add-mode { border-color: #60a5fa; box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.35); }
 .parcel-map-container.is-split-mode { border-color: #fb923c; box-shadow: inset 0 0 0 1px rgba(251, 146, 60, 0.35); }
 .parcel-map { width: 100%; height: 100%; }
-.basemap-switch { position: absolute; top: 8px; right: 8px; z-index: 10; width: 140px; }
+.basemap-switch { position: absolute; top: 8px; right: 8px; z-index: 10; display: flex; align-items: center; gap: 6px; }
+.basemap-switch .el-select { width: 140px; }
+
+.tif-overlay-list {
+  position: absolute;
+  top: 40px;
+  right: 8px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 190px;
+  max-width: 280px;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+.tif-overlay-row { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.tif-overlay-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tif-overlay-epsg { flex-shrink: 0; color: #909399; }
+.tif-overlay-remove {
+  flex-shrink: 0;
+  border: none;
+  background: none;
+  color: #909399;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.tif-overlay-remove:hover { color: #f56c6c; }
 
 .map-add-overlay {
   align-items: flex-start;
@@ -1475,3 +1714,16 @@ onBeforeUnmount(() => {
 
 
 
+
+<style scoped>
+/* 叠加TIF 弹窗 */
+.tif-dialog-local { padding: 8px 0; text-align: center; }
+.tif-dialog-hint { margin: 12px 0 0; font-size: 12px; color: #909399; line-height: 1.7; text-align: left; }
+.tif-dialog-server-actions { display: flex; gap: 8px; margin-bottom: 8px; }
+.tif-dialog-server-list { min-height: 160px; max-height: 320px; overflow-y: auto; border: 1px solid #ebeef5; border-radius: 4px; }
+.tif-dialog-empty { padding: 32px 16px; font-size: 12px; color: #909399; text-align: center; }
+.tif-server-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12px; border-bottom: 1px solid #f0f2f5; }
+.tif-server-row:last-child { border-bottom: none; }
+.tif-server-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tif-server-meta { flex-shrink: 0; color: #909399; }
+</style>

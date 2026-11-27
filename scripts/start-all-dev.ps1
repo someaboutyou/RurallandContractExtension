@@ -120,6 +120,24 @@ $dbPassword = if ($env:DATABASE_PASSWORD) { $env:DATABASE_PASSWORD } else { $dbP
 $backendProcess = Start-Process powershell -ArgumentList "-NoExit", "-ExecutionPolicy", "Bypass", "-File", "`"$backendScript`"" -WorkingDirectory $projectRoot -PassThru
 Set-Content -Path (Join-Path $stateDir "backend.pid") -Value $backendProcess.Id -Encoding ASCII
 
+# AI orchestrator sidecar (AgentScope, port 8010). Optional: skipped when neither
+# layout is present, copilot falls back to direct mode without it.
+# Layouts (resolved inside start-orchestrator.cmd):
+#   dev:    orchestrator\.venv ; deploy: orchestrator\dist + orchestrator\site-packages
+$orchestratorVenvPython = Join-Path $projectRoot "orchestrator\.venv\Scripts\python.exe"
+$orchestratorDeployOk = (Test-Path (Join-Path $projectRoot "orchestrator\dist\app\main.py")) -and
+    (Test-Path (Join-Path $projectRoot "orchestrator\site-packages\agentscope"))
+if ((Test-Path $orchestratorVenvPython) -or $orchestratorDeployOk) {
+    $orchestratorCmd = Join-Path $PSScriptRoot "start-orchestrator.cmd"
+    $orchestratorProcess = Start-Process cmd -ArgumentList "/c", "`"$orchestratorCmd`"" -WorkingDirectory $projectRoot -PassThru
+    Set-Content -Path (Join-Path $stateDir "orchestrator.pid") -Value $orchestratorProcess.Id -Encoding ASCII
+    $orchestratorStarted = $true
+} else {
+    Write-Host "Orchestrator runtime not found, AI copilot falls back to direct mode."
+    Write-Host "  To enable (dev): uv venv --python 3.11 orchestrator/.venv"
+    Write-Host "             uv pip install --python orchestrator/.venv/Scripts/python.exe -r orchestrator/requirements.txt"
+}
+
 if ($WithFrontend) {
     $frontendProcess = Start-Process powershell -ArgumentList "-NoExit", "-ExecutionPolicy", "Bypass", "-File", "`"$frontendScript`"" -WorkingDirectory $projectRoot -PassThru
     Set-Content -Path (Join-Path $stateDir "frontend.pid") -Value $frontendProcess.Id -Encoding ASCII
@@ -130,6 +148,9 @@ Write-Host "PostGIS:   127.0.0.1:$dbPort/$dbName"
 Write-Host "Redis:     127.0.0.1:$redisPort"
 Write-Host "GeoServer: http://127.0.0.1:8080/geoserver"
 Write-Host "Backend:   http://127.0.0.1:8000"
+if ($orchestratorStarted) {
+    Write-Host "Copilot:   http://127.0.0.1:8010 (AI orchestrator)"
+}
 if ($WithFrontend) {
     Write-Host "Frontend:  http://127.0.0.1:5173"
 }

@@ -32,6 +32,7 @@ def get_map_config(
     db: Session = Depends(get_db),
     current_user: object = Depends(get_current_user),
 ):
+    """获取系统地图配置（中心点/默认底图/初始层级）。"""
     rows = db.execute(
         text("SELECT key, value FROM system_config WHERE key IN ('map_center', 'home_region_code')")
     ).fetchall()

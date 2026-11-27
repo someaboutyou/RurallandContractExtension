@@ -6,16 +6,30 @@
       <span class="login-light-line login-light-line--three"></span>
       <span class="login-light-line login-light-line--four"></span>
     </div>
+    <footer class="login-footer">
+      <img src="../../assets/images/brand-icon.png" alt="坤元智图" />
+      <span>坤元智图</span>
+    </footer>
     <section class="login-hero">
-      <div class="eyebrow">农村承包经营权一体化平台</div>
-      <h1>从权限、业务流到一张图的统一工作台</h1>
-      <p>
-        当前已接入数据库和 JWT 登录。接下来会继续扩展发包方管理、业务申请、三级审核流程和 WebGIS
-        能力。
-      </p>
+      <div class="brand-row">
+        <img class="brand-logo" src="../../assets/images/brand-icon.png" alt="智图延包管理系统" />
+        <div class="brand-text">
+          <div class="brand-name">
+            <span class="ai-plus">AI<i>+</i></span>智图延包管理系统
+          </div>
+        </div>
+      </div>
+      <div class="brand-desc">
+        <div class="brand-desc-main">AI+ 智能延包 · 六级区域权限 · 移动端外业</div>
+        <div class="brand-desc-tags">
+          <span>免安装 · 打开即用</span>
+          <span>NY/T 2539 标准建库</span>
+        </div>
+      </div>
     </section>
 
-    <section class="login-card">
+    <div class="login-right">
+      <section class="login-card">
       <div class="panel-title">登录系统</div>
       <div class="login-tip">默认演示账号：admin / Admin123456</div>
 
@@ -50,6 +64,12 @@
           type="error"
         />
 
+        <transition name="wechat-hint-fade">
+          <div v-if="showWechatHint" class="wechat-hint">
+            <span class="wechat-hint-text">密码有误？请扫描右侧微信二维码，添加微信获取最新登录密码。</span>
+          </div>
+        </transition>
+
         <el-button
           :loading="authStore.loading"
           class="login-button"
@@ -60,6 +80,15 @@
         </el-button>
       </el-form>
     </section>
+
+      <aside
+        class="wechat-side"
+        :class="{ 'is-shaking': wechatShaking }"
+        @animationend="wechatShaking = false"
+      >
+        <img class="wechat-qrcode" src="../../assets/images/wechat-qrcode.jpg" alt="微信服务二维码" />
+      </aside>
+    </div>
   </div>
 </template>
 
@@ -74,6 +103,8 @@ const route = useRoute();
 const authStore = useAuthStore();
 const errorMessage = ref("");
 const formRef = ref();
+const showWechatHint = ref(false);
+const wechatShaking = ref(false);
 
 const form = reactive({
   username: "admin",
@@ -85,8 +116,16 @@ const rules = {
   password: [{ required: true, message: "请输入密码", trigger: "blur" }],
 };
 
+function triggerWechatShake() {
+  wechatShaking.value = false;
+  requestAnimationFrame(() => {
+    wechatShaking.value = true;
+  });
+}
+
 async function handleSubmit() {
   errorMessage.value = "";
+  showWechatHint.value = false;
   const valid = await formRef.value.validate().catch(() => false);
   if (!valid) {
     return;
@@ -94,10 +133,16 @@ async function handleSubmit() {
 
   try {
     await authStore.login(form);
-    const redirect = typeof route.query.redirect === "string" ? route.query.redirect : "/dashboard";
+    const redirect = typeof route.query.redirect === "string" ? route.query.redirect : "/gis";
     router.push(redirect);
   } catch (error) {
     errorMessage.value = error.response?.data?.detail || "登录失败，请检查用户名和密码";
+    // 密码/凭证类失败（401/400/403）或服务不可达时，引导扫码加微信取密码
+    const status = error.response?.status;
+    if (!status || [400, 401, 403].includes(status)) {
+      showWechatHint.value = true;
+      triggerWechatShake();
+    }
   }
 }
 </script>

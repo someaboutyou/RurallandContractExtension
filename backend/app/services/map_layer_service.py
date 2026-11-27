@@ -1,4 +1,4 @@
-import json
+﻿import json
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -21,7 +21,7 @@ LAYER_NAME_FALLBACKS = {
     "stbhhx": "\u751f\u6001\u4fdd\u62a4\u7ea2\u7ebf",
     "xzq": "\u884c\u653f\u533a",
     "xzqjx": "\u884c\u653f\u533a\u754c\u7ebf",
-    "yjjbntbhtb": "\u6c38\u4e45\u57fa\u672c\u519c\u7530",
+    "jbntbhq": "\u6c38\u4e45\u57fa\u672c\u519c\u7530",
     "rural_land_layers": "\u8c03\u67e5\u5730\u5757\u56fe\u5c42\u7ec4",
 }
 
@@ -41,7 +41,7 @@ LAYER_GROUP_FALLBACKS = {
     "stbhhx": "\u56fd\u571f\u7a7a\u95f4\u89c4\u5212",
     "xzq": "\u884c\u653f\u533a\u5212",
     "xzqjx": "\u884c\u653f\u533a\u5212",
-    "yjjbntbhtb": "\u56fd\u571f\u7a7a\u95f4\u89c4\u5212",
+    "jbntbhq": "\u56fd\u571f\u7a7a\u95f4\u89c4\u5212",
     "rural_land_layers": "GeoServer\u56fe\u5c42",
 }
 

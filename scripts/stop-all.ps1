@@ -61,6 +61,7 @@ function Test-ProcessMatchesRuntimePath($Process, [string]$PathPart) {
 Write-Host "Stopping backend and frontend windows..."
 Stop-PidFile "backend"
 Stop-PidFile "frontend"
+Stop-PidFile "orchestrator"
 
 Write-Host "Stopping GeoServer..."
 try {
@@ -104,6 +105,16 @@ Stop-MatchingProcesses {
 Stop-ProcessesOnPort 8000 "Backend"
 Stop-ProcessesOnPort 5173 "Frontend"
 
+Write-Host "Stopping AI orchestrator residual processes..."
+$orchestratorVenvPathPart = (Join-Path $projectRoot "orchestrator").Replace("/", "\")
+Stop-MatchingProcesses {
+    param($p)
+    ($p.Name -imatch "python") -and
+    ((([string]$p.CommandLine).ToLowerInvariant().Contains("--app-dir orchestrator")) -or
+     (Test-ProcessMatchesRuntimePath $p $orchestratorVenvPathPart))
+} "Orchestrator runtime python"
+Stop-ProcessesOnPort 8010 "AI orchestrator"
+
 Write-Host "Stopping Redis..."
 try {
     & (Join-Path $PSScriptRoot "stop-redis.ps1")
@@ -142,7 +153,7 @@ $remaining += @(Get-CimInstance Win32_Process | Where-Object {
     (Test-ProcessMatchesRuntimePath $_ $geoPathPart) -or
     (Test-ProcessMatchesRuntimePath $_ $pythonPathPart -and ([string]$_.CommandLine).ToLowerInvariant().Contains("uvicorn"))
 })
-$remainingPorts = @(Get-NetTCPConnection -LocalPort 8000, 8080, 15432, 16379, 5173 -State Listen -ErrorAction SilentlyContinue)
+$remainingPorts = @(Get-NetTCPConnection -LocalPort 8000, 8010, 8080, 15432, 16379, 5173 -State Listen -ErrorAction SilentlyContinue)
 
 if ($remaining.Count -gt 0 -or $remainingPorts.Count -gt 0) {
     Write-Host "Some related processes or ports are still active:"

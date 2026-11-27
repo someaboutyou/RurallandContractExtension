@@ -1,24 +1,27 @@
 # -*- coding: utf-8 -*-
-"""打包前剥离 Python 运行时源码：.py → .pyc（sourceless）。
+"""打包前剥离 Python 源码：.py → .pyc（sourceless）。
 
-⛔ 只对**打包临时副本**执行（package.ps1 调用，传入 temp 里的 python 根目录），
-绝不指向开发机的 runtime\windows\python —— 开发期需要 .py 源码。
+⛔ 只对**打包临时副本**执行（package.ps1 调用），绝不指向开发机的
+runtime\windows\python / orchestrator\site-packages —— 开发期需要 .py 源码。
 
 原理：CPython 支持 sourceless 导入——与 .py 同目录、同名的 .pyc
 （直接放在原 .py 位置，而不是 __pycache__ 里）会被 SourcelessFileLoader
 正常加载。CPython 官方 embeddable 发行版（python311.zip 内全是 .pyc）
 就是这个机制的官方用法。
 
+两种传参形态（自动识别）：
+1. python 根目录（含 Lib\）：剥离标准库 + site-packages，另剔除
+   idlelib / turtledemo / lib2to3；
+2. 直接传一个 site-packages 目录（如 temp 里的 orchestrator\site-packages）：
+   只剥离该目录，另剔除 tests/test 测试目录。
+
 做什么：
-1. compileall 强制编译 Lib（含 site-packages）；
+1. compileall 强制编译；
 2. 把 __pycache__/<name>.cpython-3XX.pyc 移回原 .py 位置，删除 .py；
    编译失败（无对应 .pyc）的 .py 保留不动 —— 宁可多带一个源码文件，不破坏导入；
-3. 清空残留 __pycache__；
-4. 整目录剔除运行时不需要的部分：
-   - site-packages 内所有 tests/test 目录（测试套件从不被生产代码导入）；
-   - 标准库 idlelib / turtledemo / lib2to3（IDE、演示、2to3 工具，仅构建期用）。
+3. 清空残留 __pycache__。
 
-用法：python scripts/strip_python_sources.py <python-root-dir>
+用法：python scripts/strip_python_sources.py <python-root-dir | site-packages-dir>
 """
 
 from __future__ import annotations
@@ -77,19 +80,26 @@ def strip_sources(lib_dir: Path, tag: str) -> tuple[int, int]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="剥离 Python 运行时 .py 源码（打包副本专用）")
-    parser.add_argument("python_root", help="打包副本里的 python 根目录（含 Lib）")
+    parser = argparse.ArgumentParser(description="剥离 Python .py 源码（打包副本专用）")
+    parser.add_argument("python_root", help="打包副本里的 python 根目录（含 Lib），或直接一个 site-packages 目录")
     args = parser.parse_args()
 
     root = Path(args.python_root).resolve()
-    lib_dir = root / "Lib"
-    if not lib_dir.is_dir():
-        sys.exit(f"Lib not found under {root} —— 传的应是 python 根目录")
     tag = f"cpython-{sys.version_info.major}{sys.version_info.minor}"
 
-    tests_removed = drop_dirs(lib_dir / "site-packages", TEST_DIR_NAMES, search_subdirs=True)
-    stdlib_removed = drop_dirs(lib_dir, STDLIB_DROP_DIRS, search_subdirs=False)
-    print(f"已剔除目录：site-packages tests/test {tests_removed} 个，stdlib {stdlib_removed} 个")
+    if (root / "Lib").is_dir():
+        # 形态 1：python 根目录
+        lib_dir = root / "Lib"
+        tests_removed = drop_dirs(lib_dir / "site-packages", TEST_DIR_NAMES, search_subdirs=True)
+        stdlib_removed = drop_dirs(lib_dir, STDLIB_DROP_DIRS, search_subdirs=False)
+        print(f"已剔除目录：site-packages tests/test {tests_removed} 个，stdlib {stdlib_removed} 个")
+    else:
+        # 形态 2：root 本身就是 site-packages 目录（如 orchestrator\site-packages）
+        lib_dir = root
+        if not lib_dir.is_dir():
+            sys.exit(f"not a directory: {root}")
+        tests_removed = drop_dirs(lib_dir, TEST_DIR_NAMES, search_subdirs=True)
+        print(f"已剔除目录：tests/test {tests_removed} 个")
 
     removed, kept = strip_sources(lib_dir, tag)
     print(f"完成：删除 .py {removed} 个，保留 {kept} 个（无 .pyc 可换）")

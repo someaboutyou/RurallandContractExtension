@@ -60,6 +60,7 @@ def get_request_case(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_permission(REQUEST_MODULE_PERMISSIONS)),
 ):
+    """查询业务申请单详情。"""
     return {"data": request_case_service.get_case(db, case_id, current_user)}
 
 
@@ -69,6 +70,7 @@ def get_request_case_workflow_view(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_permission(REQUEST_MODULE_PERMISSIONS)),
 ):
+    """查询申请单的流程视图（节点与审批历史）。"""
     return {"data": request_case_service.get_case_workflow_view(db, case_id, current_user)}
 
 
@@ -80,6 +82,7 @@ def upload_request_case_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_permission(REQUEST_MODULE_PERMISSIONS)),
 ):
+    """上传申请单附件。"""
     return {
         "data": request_case_service.upload_attachment(
             db,
@@ -98,6 +101,7 @@ def download_request_case_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_permission(REQUEST_MODULE_PERMISSIONS)),
 ):
+    """下载申请单单个附件。"""
     attachment = request_case_service.get_attachment(db, case_id, attachment_id, current_user)
     return FileResponse(
         path=Path(attachment.storage_path),
@@ -112,6 +116,7 @@ def download_request_case_attachments_bundle(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_permission(REQUEST_MODULE_PERMISSIONS)),
 ):
+    """打包下载申请单全部附件。"""
     filename, content = request_case_service.build_attachment_archive(db, case_id, current_user)
     headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
     return StreamingResponse(BytesIO(content), media_type="application/zip", headers=headers)
@@ -124,6 +129,7 @@ def delete_request_case_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_permission(REQUEST_MODULE_PERMISSIONS)),
 ):
+    """删除申请单附件。"""
     request_case_service.delete_attachment(db, case_id, attachment_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -144,6 +150,7 @@ def update_request_case(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("requests.manage")),
 ):
+    """更新申请单（草稿态）。"""
     return {"data": request_case_service.update_case(db, case_id, payload.model_dump(), current_user)}
 
 
@@ -153,6 +160,7 @@ def submit_request_case(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("requests.submit")),
 ):
+    """提交申请单进入审批流。"""
     return {"data": request_case_service.submit_case(db, case_id, current_user)}
 
 
@@ -163,6 +171,7 @@ def approve_request_case(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_permission(REQUEST_MODULE_PERMISSIONS)),
 ):
+    """审批通过申请单（可填意见）。"""
     return {"data": request_case_service.approve_case(db, case_id, current_user, payload.comment)}
 
 
@@ -173,6 +182,7 @@ def reject_request_case(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_permission(REQUEST_MODULE_PERMISSIONS)),
 ):
+    """驳回申请单（可填意见）。"""
     return {"data": request_case_service.reject_case(db, case_id, current_user, payload.comment)}
 
 
@@ -182,5 +192,6 @@ def delete_request_case(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("requests.manage")),
 ):
+    """删除申请单。"""
     request_case_service.delete_case(db, case_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

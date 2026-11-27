@@ -1,4 +1,4 @@
-import base64
+﻿import base64
 import re
 import json
 from pathlib import Path
@@ -427,16 +427,16 @@ DEFAULT_MAP_LAYERS = [
     },
     {
         "name": "永久基本农田",
-        "key": "yjjbntbhtb",
+        "key": "jbntbhq",
         "layer_type": "WMTS",
         "category": "vector",
         "group_name": "国土空间规划",
-        "service_url": "/geoserver/erlunyanbao/wms?service=WMS&version=1.1.1&request=GetMap&layers=erlunyanbao:yjjbntbhtb&styles=yjjbntbhtb&format=image/png&transparent=true",
+        "service_url": "/geoserver/erlunyanbao/wms?service=WMS&version=1.1.1&request=GetMap&layers=erlunyanbao:jbntbhq&styles=jbntbhq&format=image/png&transparent=true",
         "projection": "EPSG:4326",
         "service_config": [
             {
                 "serviceType": "WMTS",
-                "serviceUrl": "/geoserver/erlunyanbao/gwc/service/wmts?layer=erlunyanbao:yjjbntbhtb&style=yjjbntbhtb&tilematrixset=EPSG:4326&Service=WMTS&Request=GetTile&Version=1.0.0&Format=image/png",
+                "serviceUrl": "/geoserver/erlunyanbao/gwc/service/wmts?layer=erlunyanbao:jbntbhq&style=jbntbhq&tilematrixset=EPSG:4326&Service=WMTS&Request=GetTile&Version=1.0.0&Format=image/png",
                 "projection": "EPSG:4326",
                 "minZoom": 0,
                 "maxZoom": 15,
@@ -444,7 +444,7 @@ DEFAULT_MAP_LAYERS = [
             },
             {
                 "serviceType": "WMS",
-                "serviceUrl": "/geoserver/erlunyanbao/wms?service=WMS&version=1.1.1&request=GetMap&layers=erlunyanbao:yjjbntbhtb&styles=yjjbntbhtb&format=image/png&transparent=true",
+                "serviceUrl": "/geoserver/erlunyanbao/wms?service=WMS&version=1.1.1&request=GetMap&layers=erlunyanbao:jbntbhq&styles=jbntbhq&format=image/png&transparent=true",
                 "projection": "EPSG:4326",
                 "minZoom": 16,
                 "maxZoom": 24,

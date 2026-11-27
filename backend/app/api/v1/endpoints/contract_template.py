@@ -32,6 +32,7 @@ def list_print_templates(
 def get_contract_template(
     _: User = Depends(require_permission("contract_templates.manage")),
 ):
+    """获取承包合同模板内容。"""
     return {"data": contract_template_admin_service.get_contract_template()}
 
 
@@ -40,6 +41,7 @@ def get_print_template(
     template_key: str,
     _: User = Depends(require_permission("contract_templates.manage")),
 ):
+    """按模板 key 获取打印模板内容。"""
     return {"data": contract_template_admin_service.get_print_template(template_key)}
 
 
@@ -48,6 +50,7 @@ def update_contract_template(
     payload: ContractTemplateUpdate,
     _: User = Depends(require_permission("contract_templates.manage")),
 ):
+    """更新承包合同模板内容。"""
     return {"data": contract_template_admin_service.update_contract_template(payload.content)}
 
 
@@ -57,6 +60,7 @@ def update_print_template(
     payload: ContractTemplateUpdate,
     _: User = Depends(require_permission("contract_templates.manage")),
 ):
+    """按模板 key 更新打印模板内容。"""
     return {"data": contract_template_admin_service.update_print_template(template_key, payload.content)}
 
 
@@ -65,6 +69,7 @@ def preview_contract_template(
     payload: ContractTemplatePreviewRequest,
     _: User = Depends(require_permission("contract_templates.manage")),
 ):
+    """用样例数据预览渲染承包合同模板（不落库）。"""
     return {"data": contract_template_admin_service.preview_contract_template(payload.content)}
 
 
@@ -74,6 +79,7 @@ def preview_print_template(
     payload: ContractTemplatePreviewRequest,
     _: User = Depends(require_permission("contract_templates.manage")),
 ):
+    """用样例数据预览渲染打印模板（不落库）。"""
     return {"data": contract_template_admin_service.preview_print_template(template_key, payload.content)}
 
 

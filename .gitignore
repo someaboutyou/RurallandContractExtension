@@ -15,6 +15,11 @@ backend/app/**/*.pyd
 backend/app/**/*.so
 backend/app/**/*.c
 
+# Orchestrator sidecar build artifacts (Cython + relocatable deps)
+orchestrator/build/
+orchestrator/dist/
+orchestrator/site-packages/
+
 .DS_Store
 Thumbs.db
 datas/
@@ -87,3 +92,15 @@ UIexe/__pycache__/
 /*.png
 /login*.yaml
 /.playwright-cli/
+
+# TIF 影像库运行时数据（业务数据，不入库）
+backend/storage/tif_imagery/
+
+# UIexe 旧构建残留（改名代替删除留下的备份）
+UIexe/build.prev-*/
+
+# playwright 会话与凭据（frontend 工作目录）
+frontend/.playwright-cli/
+
+# orchestrator 本地运行时状态
+orchestrator/runtime/

@@ -40,28 +40,22 @@
           <el-input-number v-model="form.htmj" :min="0" :precision="2" style="width: 100%" />
         </el-form-item>
         <el-form-item label="取得方式" class="form-third">
-          <el-select v-model="form.cbjyqqdfs" style="width: 100%">
-            <el-option label="家庭承包" value="001" />
-            <el-option label="其他方式" value="002" />
+          <!-- NY/T 2539 C.10 承包经营权取得方式代码表（旧 001/002 不在国标值域） -->
+          <el-select v-model="form.cbjyqqdfs" :loading="acquireMethodLoading" filterable style="width: 100%">
+            <el-option v-for="item in acquireMethodOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
       </div>
 
       <div class="form-row">
         <el-form-item label="地块类别" required class="form-third">
+          <!-- NY/T 2539 C.7 地块类别代码表（dklb 只认这一套值域，勿混入地类码 01-99） -->
           <el-select v-model="form.dklb" style="width: 100%">
-            <template v-if="requireGeometry">
-              <el-option label="耕地" value="01" />
-              <el-option label="园地" value="02" />
-              <el-option label="林地" value="03" />
-              <el-option label="草地" value="04" />
-              <el-option label="其他" value="99" />
-            </template>
-            <template v-else>
-              <el-option label="承包地块" value="10" />
-              <el-option label="自留地" value="21" />
-              <el-option label="机动地" value="22" />
-            </template>
+            <el-option label="承包地块" value="10" />
+            <el-option label="自留地" value="21" />
+            <el-option label="机动地" value="22" />
+            <el-option label="开荒地" value="23" />
+            <el-option label="其他" value="24" />
           </el-select>
         </el-form-item>
         <el-form-item label="土地用途" required class="form-third">
@@ -74,9 +68,10 @@
           </el-select>
         </el-form-item>
         <el-form-item label="是否基本农田" required class="form-third">
+          <!-- NY/T 2539 C.19 是否代码表：1=是，2=否 -->
           <el-select v-model="form.sfjbnt" style="width: 100%">
             <el-option label="是" value="1" />
-            <el-option label="否" value="0" />
+            <el-option label="否" value="2" />
           </el-select>
         </el-form-item>
       </div>
@@ -101,9 +96,10 @@
 
       <div class="form-row">
         <el-form-item label="是否确权确股" class="form-third">
+          <!-- NY/T 2539 C.19 是否代码表：1=是，2=否 -->
           <el-select v-model="form.sfqqqg" clearable style="width: 100%">
             <el-option label="是" value="1" />
-            <el-option label="否" value="0" />
+            <el-option label="否" value="2" />
           </el-select>
         </el-form-item>
         <el-form-item label="合同编码" class="form-third">
@@ -188,6 +184,7 @@ const generatingCode = ref(false);
 
 const { options: landGradeOptions, loading: landGradeLoading } = useDictionary("nyt2539_c08_land_grade");
 const { options: ownershipOptions, loading: ownershipLoading } = useDictionary("nyt2539_c06_ownership_property");
+const { options: acquireMethodOptions, loading: acquireMethodLoading } = useDictionary("nyt2539_c10_right_acquire_method");
 const { options: tdlylxDictionaryOptions } = useDictionary("survey_tdlylx_land_use_type");
 
 const tdlylxFallbackOptions = [
@@ -214,13 +211,13 @@ function defaultForm() {
     dkmc: "",
     scmj: 0,
     htmj: null,
-    dklb: props.requireGeometry ? "01" : "10",
+    dklb: "10",
     tdyt: "1",
     sfjbnt: "1",
     dldj: "01",
     syqxz: "10",
     tdlylx: "011",
-    cbjyqqdfs: "001",
+    cbjyqqdfs: "110",
     sfqqqg: null,
     cbhtbm: "",
     cbjyqzbm: "",

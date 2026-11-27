@@ -34,7 +34,7 @@
       </van-cell-group>
     </div>
 
-    <van-popup v-model:show="versionPickerVisible" position="bottom" round>
+    <van-popup teleport="body" v-model:show="versionPickerVisible" position="bottom" round>
       <van-picker
         :columns="versionColumns"
         title="选择合同版本"

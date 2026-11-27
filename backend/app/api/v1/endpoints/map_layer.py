@@ -34,6 +34,7 @@ def validate_map_layer_service(
     layer_type: str = Query(alias="layerType", min_length=1),
     _: User = Depends(require_permission("layers.manage")),
 ):
+    """校验图层服务地址可用性与图层类型。"""
     url = service_url.strip()
     layer_kind = layer_type.strip().upper()
 
@@ -141,6 +142,7 @@ def recalculate_all_geoserver_bbox(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("layers.manage")),
 ):
+    """重算全部 GeoServer 图层的 bbox。"""
     rows = db.scalars(select(MapLayer).where(MapLayer.category == "vector", MapLayer.enabled.is_(True))).all()
     updated = []
     skipped = []
@@ -161,6 +163,7 @@ def seed_geoserver_tile_cache_by_url(
     payload: dict = Body(default_factory=dict),
     _: User = Depends(require_permission("layers.manage")),
 ):
+    """按服务地址预热 GeoServer 瓦片缓存。"""
     service_url = str(payload.get("serviceUrl") or "")
     layer_name = _resolve_geoserver_layer_name_from_url(service_url)
     if not layer_name:
@@ -193,6 +196,7 @@ def get_geoserver_tile_cache_status(
     layerName: str = Query(..., description="GeoServer 图层名，如 erlunyanbao:survey_dk_result"),
     _: User = Depends(require_permission("layers.manage")),
 ):
+    """查询 GeoServer 瓦片缓存预热任务状态。"""
     try:
         result = geoserver_service.get_seed_task_status(layerName)
     except HTTPError as exc:
@@ -209,6 +213,7 @@ def recalculate_geoserver_bbox(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("layers.manage")),
 ):
+    """重算指定图层的 GeoServer bbox。"""
     layer = db.get(MapLayer, layer_id)
     if layer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="图层不存在")
@@ -227,6 +232,7 @@ def seed_geoserver_tile_cache(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("layers.manage")),
 ):
+    """预热指定图层的 GeoServer 瓦片缓存。"""
     layer = db.get(MapLayer, layer_id)
     if layer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="图层不存在")
@@ -418,6 +424,7 @@ def update_map_layer(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("layers.manage")),
 ):
+    """更新地图图层配置。"""
     try:
         return {"data": map_layer_service.update_layer(db, layer_id, payload.model_dump())}
     except ValueError as exc:
@@ -431,6 +438,7 @@ def delete_map_layer(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("layers.manage")),
 ):
+    """删除地图图层配置。"""
     try:
         map_layer_service.delete_layer(db, layer_id)
     except ValueError as exc:

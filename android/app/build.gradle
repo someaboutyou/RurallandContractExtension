@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace "com.ztgeo.ruralland.survey"
+    namespace "com.sutu.ruralland.survey"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.ztgeo.ruralland.survey"
+        applicationId "com.sutu.ruralland.survey"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // versionCode 是热更体系的「原生版本号」：新增/升级原生插件时必须 +1，

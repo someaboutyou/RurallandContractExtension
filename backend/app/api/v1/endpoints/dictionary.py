@@ -26,6 +26,7 @@ def get_dictionary_options(
     db: Session = Depends(get_db),
     current_user: object = Depends(get_current_user),
 ):
+    """获取字典类型下的码表选项（码 → 名称）。"""
     return {"data": dictionary_service.get_options(db, dict_type)}
 
 
@@ -45,6 +46,7 @@ def update_dictionary_item(
     db: Session = Depends(get_db),
     _: object = Depends(require_permission("dictionaries.manage")),
 ):
+    """更新字典条目。"""
     return {"data": dictionary_service.update_item(db, item_id, payload.model_dump())}
 
 
@@ -54,5 +56,6 @@ def delete_dictionary_item(
     db: Session = Depends(get_db),
     _: object = Depends(require_permission("dictionaries.manage")),
 ):
+    """删除字典条目。"""
     dictionary_service.delete_item(db, item_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

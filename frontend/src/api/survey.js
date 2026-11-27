@@ -370,6 +370,16 @@ export function fetchParcelsOverview(params) {
   return http.get("/surveys/parcels/overview", { params });
 }
 
+/** 未挂接到任何承包户的地块（承包地块清单兜底分组的数据源）。 */
+export function fetchOrphanParcels(params) {
+  return http.get("/surveys/parcels/orphans", { params });
+}
+
+/** 把未挂接地块挂到指定承包户名下（补关系行，不新增地块）。 */
+export function attachOrphanParcels(batchId, contractorUid, payload) {
+  return http.post(`/surveys/batches/${batchId}/results/${contractorUid}/attach-parcels`, payload);
+}
+
 /** 承包地块数据初始化（对齐 CS 版承包台账-初始数据）。 */
 export function initializeParcelAttributes(payload) {
   return http.post("/surveys/parcels/initialize", payload, { timeout: 180000 });
@@ -450,6 +460,11 @@ export function exportParcelSketchPdf(payload) {
 
 export function validateSurveyParcelGeometry(batchId, contractorUid, payload) {
   return http.post(`/surveys/batches/${batchId}/results/${contractorUid}/parcels/validate-geometry`, payload);
+}
+
+/** 本户承包地块周边（外扩 500m）的地块矢量，供绘制时捕捉吸附。 */
+export function fetchNearbySurveyParcels(batchId, contractorUid) {
+  return http.get(`/surveys/batches/${batchId}/results/${contractorUid}/nearby-parcels`);
 }
 
 export function previewSplitSurveyParcel(batchId, contractorUid, payload) {

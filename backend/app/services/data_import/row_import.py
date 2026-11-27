@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import func, select, text
@@ -14,6 +15,23 @@ from app.core.crs import get_target_srid
 from app.models.cbht import CONTRACT_SOURCE_IMPORTED, CONTRACT_STATUS_ACTIVE, Cbht
 from app.models.data_import import DataImportBatch, DataImportFile, DataImportRow
 from app.models.fbf import Fbf
+from app.models.nyt2539 import (
+    Cbjyqz,
+    CbjyqzQzbf,
+    CbjyqzQzhf,
+    CbjyqzQzzx,
+    Cbjyqzdjb,
+    Cjqy,
+    Dzdw,
+    Kzd,
+    Lzht,
+    Mzdw,
+    Qslyzlfj,
+    Xjqy,
+    Xzdw,
+    Zj,
+    Zjqy,
+)
 from app.models.survey import (
     SurveyBatch,
     SurveyCbfJtcyResult,
@@ -110,6 +128,15 @@ def _import_cbf_row(db, batch, survey_batch, row_record, data, current_user, now
     return operation, result.cbfbm
 
 
+def _normalize_yes_no(value):
+    """C.19 是否代码表字段归一（1=是，2=否）。
+
+    旧版前端把"否"硬编码写 ``'0'``，不在国标值域内；导入时一律归一为 '2'。
+    适用于 sfgyr（是否共有人）/ sfjbnt（是否基本农田）/ sfqqqg（是否确权确股）。
+    """
+    return "2" if value == "0" else value
+
+
 def _import_member_row(db, batch, survey_batch, row_record, data, current_user, now, context=None):
     chunk_no = max(1, (row_record.row_no - 1) // 5000 + 1)
     # 宽松导入：与 _gdb_member 同口径——cbfbm/cyzjhm 缺失也落库（导入即整理）。
@@ -155,7 +182,7 @@ def _import_member_row(db, batch, survey_batch, row_record, data, current_user, 
     result.cyxb = data.get("cyxb") or (result.cyxb or "")
     result.yhzgx = data.get("yhzgx") or (result.yhzgx or "")
     result.cybz = data.get("cybz")
-    result.sfgyr = data.get("sfgyr")
+    result.sfgyr = _normalize_yes_no(data.get("sfgyr"))
     result.cybzsm = data.get("cybzsm")
     result.source_import_batch_id = result.source_import_batch_id or batch.id
     result.source_import_row_id = result.source_import_row_id or row_record.id
@@ -238,7 +265,7 @@ def _import_cbdkxx_row(db, batch, survey_batch, row_record, data, current_user, 
     result.yhtmj = parse_decimal(data.get("yhtmj"))
     result.htmjm = parse_decimal(data.get("htmjm"))
     result.yhtmjm = parse_decimal(data.get("yhtmjm"))
-    result.sfqqqg = data.get("sfqqqg")
+    result.sfqqqg = _normalize_yes_no(data.get("sfqqqg"))
     result.source_import_batch_id = result.source_import_batch_id or batch.id
     result.source_import_row_id = result.source_import_row_id or row_record.id
     result.last_import_batch_id = batch.id
@@ -277,7 +304,7 @@ def _import_dk_row(db, batch, survey_batch, row_record, data, current_user, now,
     result.tdlylx = data.get("tdlylx")
     result.dldj = data["dldj"]
     result.tdyt = data["tdyt"]
-    result.sfjbnt = data["sfjbnt"]
+    result.sfjbnt = _normalize_yes_no(data["sfjbnt"])
     result.scmj = parse_decimal(data.get("scmj"), required=True)
     result.dkdz = data.get("dkdz")
     result.dkxz = data.get("dkxz")
@@ -310,6 +337,12 @@ def import_gdb_result_row(db, batch, survey_batch, row_record, file_type, data, 
         return _gdb_cbht(db, batch, row_record, data, current_user, now, chunk_no)
     if file_type == "dk":
         return _gdb_dk(db, batch, row_record, data, current_user, now, geometry, chunk_no)
+    if file_type in NYT2539_ATTR_SPECS:
+        return _import_nyt2539_attr_row(db, batch, row_record, file_type, data, current_user, now, chunk_no)
+    if file_type in NYT2539_SPATIAL_MODELS:
+        return _import_nyt2539_spatial_row(db, batch, row_record, file_type, data, current_user, now, geometry, chunk_no)
+    if file_type in _NYT2539_RAW_LAYERS:
+        return _import_nyt2539_raw_layer_row(db, batch, row_record, file_type, data, current_user, now, geometry, chunk_no)
     raise ValueError(f"unsupported data type: {file_type}")
 
 
@@ -452,7 +485,7 @@ def _gdb_member(db, batch, row_record, data, current_user, now, chunk_no):
     result.cyxb = data.get("cyxb") or (result.cyxb or "")
     result.yhzgx = data.get("yhzgx") or (result.yhzgx or "")
     result.cybz = data.get("cybz")
-    result.sfgyr = data.get("sfgyr")
+    result.sfgyr = _normalize_yes_no(data.get("sfgyr"))
     result.cybzsm = data.get("cybzsm")
     result.source_import_batch_id = result.source_import_batch_id or batch.id
     result.source_import_row_id = result.source_import_row_id or row_record.id
@@ -545,7 +578,7 @@ def _gdb_cbdkxx(db, batch, row_record, data, current_user, now, chunk_no):
     result.yhtmj = parse_decimal(data.get("yhtmj"))
     result.htmjm = parse_decimal(data.get("htmjm"))
     result.yhtmjm = parse_decimal(data.get("yhtmjm"))
-    result.sfqqqg = data.get("sfqqqg")
+    result.sfqqqg = _normalize_yes_no(data.get("sfqqqg"))
     result.source_import_batch_id = result.source_import_batch_id or batch.id
     result.source_import_row_id = result.source_import_row_id or row_record.id
     result.last_import_batch_id = batch.id
@@ -580,7 +613,7 @@ def _gdb_dk(db, batch, row_record, data, current_user, now, geometry, chunk_no):
     result.tdlylx = data.get("tdlylx")
     result.dldj = data["dldj"]
     result.tdyt = data["tdyt"]
-    result.sfjbnt = data["sfjbnt"]
+    result.sfjbnt = _normalize_yes_no(data["sfjbnt"])
     result.scmj = parse_decimal(data.get("scmj"), required=True)
     result.dkdz = data.get("dkdz")
     result.dkxz = data.get("dkxz")
@@ -641,3 +674,256 @@ def recount_result_member_counts(db, contractor_codes, survey_batch_id):
         for contractor in contractors:
             if not contractor.is_changed and contractor.survey_status == "not_surveyed":
                 contractor.cbfcysl = counts.get(contractor.cbfbm, 0)
+
+
+# ===========================================================================
+# NY/T 2539 规范补齐表（2026-11-25）：属性表 upsert + 规范空间层落库
+# ===========================================================================
+
+
+def _raw(value):
+    return value
+
+
+def _dt(value):
+    return parse_datetime(value)
+
+
+def _dec(value):
+    return parse_decimal(value)
+
+
+def _int(value):
+    return parse_int(value) if value not in (None, "") else None
+
+
+def _bytes_field(value):
+    if value in (None, ""):
+        return None
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    if isinstance(value, memoryview):
+        return value.tobytes()
+    # 二进制经 json_safe 变形（str/base64 文本）的不收，保持 NULL
+    return None
+
+
+def _bsm_int(value):
+    if value in (None, ""):
+        return None
+    try:
+        return int(float(str(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _attr_spec_converters(model):
+    """按 ORM 列类型给字段挑转换器（Numeric→dec、Integer→int、其余→原样）。"""
+    from sqlalchemy import inspect as sa_inspect
+
+    converters = {}
+    for attr in sa_inspect(model).mapper.column_attrs:
+        python_type = attr.columns[0].type.python_type
+        if python_type is Decimal:
+            converters[attr.key] = _dec
+        elif python_type is int:
+            converters[attr.key] = _int
+        elif python_type in (bytes, bytearray):
+            converters[attr.key] = _bytes_field
+        else:
+            converters[attr.key] = _raw
+    return converters
+
+
+#: 属性表 upsert 规格：file_type → (模型, 判重键(字段, 转换器), 导入列集合)
+NYT2539_ATTR_SPECS: dict = {
+    "lzht": (Lzht, (("lzhtbm", _raw),), None),
+    "cbjyqzdjb": (Cbjyqzdjb, (("cbjyqzbm", _raw),), None),
+    "cbjyqz": (Cbjyqz, (("cbjyqzbm", _raw),), None),
+    "cbjyqz_qzbf": (CbjyqzQzbf, (("cbjyqzbm", _raw), ("bfrq", _dt)), None),
+    "cbjyqz_qzhf": (CbjyqzQzhf, (("cbjyqzbm", _raw), ("hfrq", _dt)), None),
+    "cbjyqz_qzzx": (CbjyqzQzzx, (("cbjyqzbm", _raw), ("zxrq", _dt)), None),
+    "qslyzlfj": (Qslyzlfj, (("cbjyqzbm", _raw), ("zlfjbh", _raw)), None),
+}
+
+
+def _import_nyt2539_attr_row(db, batch, row_record, file_type, data, current_user, now, chunk_no):
+    """规范属性表（LZHT/CBJYQZDJB/CBJYQZ/QZBF/QZHF/QZZX/QSLYZLFJ）upsert。
+
+    判重键与 entity_key 对齐：lzhtbm / cbjyqzbm / (cbjyqzbm+日期) / (cbjyqzbm+附件编号)。
+    租户取导入人所在租户；区域按 cbfbm/fbfbm/lzhtbm 严格判定（与 _gdb_cbht 同口径）。
+    """
+    model, key_fields, _ = NYT2539_ATTR_SPECS[file_type]
+    ensure_required(data, [name for name, _ in key_fields])
+    tenant_code = (
+        data_access_service.get_tenant_code(current_user)
+        or data_access_service.derive_tenant_code(batch.region_code)
+    )
+    region_code = resolve_effective_import_region(
+        batch, current_user,
+        data.get("cbfbm"), data.get("fbfbm"), data.get("cfbbm"), batch.region_code,
+    )
+    converters = _attr_spec_converters(model)
+    key_values = {name: conv(data.get(name)) for name, conv in key_fields}
+    result = None
+    if all(value is not None for value in key_values.values()):
+        filters = [getattr(model, name) == value for name, value in key_values.items()]
+        result = db.scalar(
+            select(model)
+            .where(model.tenant_code == tenant_code, *filters)
+            .execution_options(skip_tenant_scope=True)
+        )
+    operation = "update" if result else "insert"
+    before = snapshot_model(result) if result else None
+    if result is None:
+        result = model(tenant_code=tenant_code, region_code=region_code)
+        db.add(result)
+    result.tenant_code = tenant_code
+    result.region_code = region_code
+    for name, conv in key_fields:
+        setattr(result, name, key_values[name])
+    skip = {"id", "tenant_code", "region_code", "source_import_batch_id", "last_import_batch_id", "created_at", "updated_at"} | set(key_values)
+    for name, converter in converters.items():
+        if name in skip:
+            continue
+        setattr(result, name, converter(data.get(name)))
+    result.source_import_batch_id = result.source_import_batch_id or batch.id
+    result.last_import_batch_id = batch.id
+    db.flush()
+    record_operation(db, batch, row_record, result, operation, before, chunk_no)
+    return operation, ":".join(str(key_values[name]) for name, _ in key_fields)
+
+
+#: 规范空间层（ORM 建模、Shape 几何列在 migrations 上）：file_type → 模型
+NYT2539_SPATIAL_MODELS: dict = {
+    "kzd": Kzd,
+    "xjqy": Xjqy,
+    "cjqy": Cjqy,
+    "zjqy": Zjqy,
+    "dzdw": Dzdw,
+    "xzdw": Xzdw,
+    "mzdw": Mzdw,
+    "zj": Zj,
+}
+
+#: 规范空间层的几何类型（决定 Shape 写入是否 ST_Multi）
+NYT2539_SPATIAL_GEOM_TYPE: dict = {
+    "kzd": "point",
+    "xjqy": "multipolygon",
+    "cjqy": "multipolygon",
+    "zjqy": "multipolygon",
+    "dzdw": "point",
+    "xzdw": "multilinestring",
+    "mzdw": "multipolygon",
+    "zj": "point",
+}
+
+
+def write_spec_layer_geometry(db, table_name, row_id, geometry, geom_kind):
+    """规范空间层几何落库（Shape 列，与 write_dk_geometries 同一"打标签"口径）。"""
+    if not geometry or row_id is None:
+        return
+    if geom_kind == "point":
+        geom_expr = f"ST_SetSRID(ST_GeomFromGeoJSON(:geojson), {get_target_srid()})"
+    else:
+        geom_expr = f"ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(:geojson), {get_target_srid()}))"
+    stmt = text(
+        f'UPDATE {table_name} SET "Shape" = {geom_expr} WHERE objectid = :row_id'
+    )
+    db.execute(
+        stmt,
+        {
+            "row_id": row_id,
+            "geojson": json.dumps(geometry, ensure_ascii=False) if geometry else None,
+        },
+    )
+
+
+def _import_nyt2539_spatial_row(db, batch, row_record, file_type, data, current_user, now, geometry, chunk_no):
+    """规范空间层（KZD/XJQY/CJQY/ZJQY/DZDW/XZDW/MZDW/ZJ）按 BSM upsert。
+
+    GIS 图层数据无租户归属；同 BSM 重导覆盖（先查后改）。几何写 Shape 列。
+    """
+    model = NYT2539_SPATIAL_MODELS[file_type]
+    bsm = _bsm_int(data.get("bsm"))
+    if bsm is None:
+        raise ValueError("missing required field: bsm")
+    result = db.scalar(select(model).where(model.bsm == bsm).execution_options(skip_tenant_scope=True))
+    operation = "update" if result else "insert"
+    before = snapshot_model(result) if result else None
+    if result is None:
+        result = model()
+        db.add(result)
+    result.bsm = bsm
+    result.ysdm = data.get("ysdm")
+    converters = _attr_spec_converters(model)
+    skip = {"objectid", "bsm", "ysdm", "source_import_batch_id", "last_import_batch_id"}
+    for name, converter in converters.items():
+        if name in skip:
+            continue
+        setattr(result, name, converter(data.get(name)))
+    result.source_import_batch_id = result.source_import_batch_id or batch.id
+    result.last_import_batch_id = batch.id
+    db.flush()
+    write_spec_layer_geometry(
+        db, model.__tablename__, result.objectid, geometry, NYT2539_SPATIAL_GEOM_TYPE[file_type]
+    )
+    record_operation(db, batch, row_record, result, operation, before, chunk_no)
+    return operation, str(bsm)
+
+
+#: 底图口径的规范层（raw SQL 表，非 ORM）：file_type → (表名, 几何列, 列清单)
+_NYT2539_RAW_LAYERS: dict = {
+    "xjxzq": (
+        "xzq", "SHAPE",
+        ('"BSM"', '"YSDM"', '"XZQDM"', '"XZQMC"'),
+        ("bsm", "ysdm", "xzqdm", "xzqmc"),
+    ),
+    "qyjx": (
+        "xzqjx", "SHAPE",
+        ('"BSM"', '"YSDM"', '"JXLX"', '"JXXZ"'),
+        ("bsm", "ysdm", "jxlx", "jxxz"),
+    ),
+    "jbntbhq": (
+        "jbntbhq", "Shape",
+        ('"BSM"', '"YSDM"', '"BHQBH"', '"XZQDM"', '"XZQMC"', '"TBBH"', '"DLBM"', '"DLMC"', '"JBNTMJ"', '"BZ"'),
+        ("bsm", "ysdm", "bhqbh", "xzqdm", "xzqmc", "tbbh", "dlbm", "dlmc", "jbntmj", "bz"),
+    ),
+}
+
+
+def _import_nyt2539_raw_layer_row(db, batch, row_record, file_type, data, current_user, now, geometry, chunk_no):
+    """底图口径规范层（XJXZQ→xzq / QYJX→xzqjx / JBNTBHQ→jbntbhq）按 BSM 覆盖导入。
+
+    这三张表是 raw SQL 底图层（OBJECTID 走序列 DEFAULT），无法走 ORM 回滚框架：
+    同 BSM 重导覆盖（先删后插），**批次回滚不还原这三层**（与 xzq/dltb 等底图层的
+    管理口径一致，重导即恢复）。DataImportRow 记录保留实体键做追溯。
+    """
+    table_name, geom_col, columns, fields = _NYT2539_RAW_LAYERS[file_type]
+    bsm = data.get("bsm")
+    if bsm in (None, ""):
+        raise ValueError("missing required field: bsm")
+    bsm = str(bsm).strip()
+    db.execute(text(f'DELETE FROM public.{table_name} WHERE "BSM" = :bsm'), {"bsm": bsm})
+    params = {"bsm": bsm}
+    for column, field in zip(columns[1:], fields[1:]):
+        params[field] = data.get(field)
+    col_sql = ", ".join(columns)
+    placeholder_sql = ", ".join(f":{field}" for field in fields)
+    objectid = db.execute(
+        text(f'INSERT INTO public.{table_name} ({col_sql}) VALUES ({placeholder_sql}) RETURNING "OBJECTID"'),
+        params,
+    ).scalar()
+    if geometry and objectid:
+        geojson = json.dumps(geometry, ensure_ascii=False)
+        db.execute(
+            text(
+                f'UPDATE public.{table_name} SET "{geom_col}" = '
+                f"ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(:geojson), {get_target_srid()})) "
+                f'WHERE "OBJECTID" = :row_id'
+            ),
+            {"row_id": objectid, "geojson": geojson},
+        )
+    db.flush()
+    record_operation(db, batch, row_record, None, "insert", None, chunk_no)
+    return "insert", bsm

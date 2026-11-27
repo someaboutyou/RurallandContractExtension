@@ -168,19 +168,30 @@ class DataImportService:
         from .progress import upload_gdb_archive
         return await upload_gdb_archive(db, batch, upload_file, current_user)
 
-    async def start_gdb_import_job(self, db, batch_id, upload_file, current_user, background_tasks):
+    async def start_gdb_import_job(self, db, batch_id, upload_file, current_user, background_tasks, region_warnings=None):
         batch = db.get(DataImportBatch, batch_id)
         if batch is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="import batch not found")
         from .progress import start_gdb_import_job
-        return await start_gdb_import_job(db, batch, upload_file, current_user, background_tasks)
+        return await start_gdb_import_job(db, batch, upload_file, current_user, background_tasks, region_warnings=region_warnings)
 
-    async def start_gb_import_job(self, db, batch_id, upload_file, current_user, background_tasks):
+    async def start_gb_import_job(self, db, batch_id, upload_file, current_user, background_tasks, region_warnings=None):
         batch = db.get(DataImportBatch, batch_id)
         if batch is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="import batch not found")
         from .gb_package import start_gb_import_job
-        return await start_gb_import_job(db, batch, upload_file, current_user, background_tasks)
+        return await start_gb_import_job(db, batch, upload_file, current_user, background_tasks, region_warnings=region_warnings)
+
+    def confirm_import_job(self, db, batch_id, stored_file, kind, current_user, background_tasks):
+        """确认后导入分发：kind=gdb 走 GDB 确认，其余走国标包确认。"""
+        batch = db.get(DataImportBatch, batch_id)
+        if batch is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="import batch not found")
+        if kind == "gdb":
+            from .progress import confirm_gdb_import_job
+            return confirm_gdb_import_job(db, batch, stored_file, current_user, background_tasks)
+        from .gb_package import confirm_gb_import_job
+        return confirm_gb_import_job(db, batch, stored_file, current_user, background_tasks)
 
     def _process_csv_content(self, db, batch, *, file_type, original_name, content_type, content, current_user, now, remark=None):
         file_hash = hashlib.sha256(content).hexdigest()
@@ -341,6 +352,24 @@ class DataImportService:
         return serialize_batch(batch)
     def _rollback_model_map(self):
         # 界址线先于界址点删除（线引用点号）；合同表独立。
+        from app.models.nyt2539 import (
+            Cbjyqz,
+            CbjyqzQzbf,
+            CbjyqzQzhf,
+            CbjyqzQzzx,
+            Cbjyqzdjb,
+            Cjqy,
+            Dzdw,
+            Kzd,
+            Lzht,
+            Mzdw,
+            Qslyzlfj,
+            Xjqy,
+            Xzdw,
+            Zj,
+            Zjqy,
+        )
+
         models = [
             Fbf,
             SurveyCbfResult,
@@ -351,6 +380,23 @@ class DataImportService:
             SurveyJzdResult,
             SurveyDkResult,
             Cbht,
+            # NY/T 2539 规范补齐表：先删子表（权证补/换/注销/附件）再删登记簿/权证
+            CbjyqzQzbf,
+            CbjyqzQzhf,
+            CbjyqzQzzx,
+            Qslyzlfj,
+            Cbjyqzdjb,
+            Cbjyqz,
+            Lzht,
+            # 规范空间层（Shape 几何列不在 ORM 上，整行删除即可）
+            Kzd,
+            Xjqy,
+            Cjqy,
+            Zjqy,
+            Dzdw,
+            Xzdw,
+            Mzdw,
+            Zj,
         ]
         return {model.__tablename__: model for model in models}
 

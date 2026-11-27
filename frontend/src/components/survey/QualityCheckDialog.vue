@@ -137,7 +137,7 @@ const checkItems = [
   { key: "card_no", label: "证件号码重复", description: "全体家庭成员证件号码查重" },
   { key: "fbf", label: "发包方信息", description: "负责人、调查员、调查日期等完整性" },
   { key: "cbf", label: "承包方信息", description: "编码、证件、联系方式、家庭成员关系" },
-  { key: "land", label: "承包地块信息", description: "地块编码、面积、四至、指界人、空间图形" },
+  { key: "land", label: "承包地块信息", description: "地块编码、面积、四至、指界人、空间图形、无承包方地块" },
   { key: "contract", label: "合同与权证", description: "承包地块与合同台账勾稽" },
 ];
 

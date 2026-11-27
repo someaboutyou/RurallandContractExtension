@@ -18,32 +18,41 @@
         <el-button
           v-if="canManage"
           plain
+          type="warning"
+          :disabled="!orphanSelectedCount || !batchId"
+          @click="handleAttachOrphans"
+        >
+          挂接到承包户{{ orphanSelectedCount ? `(${orphanSelectedCount})` : "" }}
+        </el-button>
+        <el-button
+          v-if="canManage"
+          plain
           type="danger"
-          :disabled="!selectedRows.length || !batchId"
+          :disabled="!manageableSelectedCount || !batchId"
           @click="handleDelete"
         >
-          删除{{ selectedRows.length ? `(${selectedRows.length})` : "" }}
+          删除{{ manageableSelectedCount ? `(${manageableSelectedCount})` : "" }}
         </el-button>
         <el-button
           v-if="canManage"
           plain
           type="primary"
-          :disabled="!selectedRows.length || !batchId"
+          :disabled="!manageableSelectedCount || !batchId"
           @click="initializeVisible = true"
         >
-          数据初始化{{ selectedRows.length ? `(${selectedRows.length})` : "" }}
+          数据初始化{{ manageableSelectedCount ? `(${manageableSelectedCount})` : "" }}
         </el-button>
         <el-dropdown
           trigger="click"
-          :disabled="!selectedRows.length || exporting"
+          :disabled="!manageableSelectedCount || exporting"
           @command="handleExportCommand"
         >
           <el-button
             plain
-            :disabled="!selectedRows.length || exporting"
+            :disabled="!manageableSelectedCount || exporting"
             :loading="exporting"
           >
-            导出{{ selectedRows.length ? `(${selectedRows.length})` : "" }}
+            导出{{ manageableSelectedCount ? `(${manageableSelectedCount})` : "" }}
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
@@ -143,15 +152,21 @@
       @imported="load"
     />
 
+    <AttachOrphanDialog
+      ref="attachOrphanDialog"
+      :batch-id="batchId"
+      @done="load"
+    />
+
     <ParcelInitializeDialog
       v-model="initializeVisible"
-      :rows="selectedRows"
+      :rows="manageableSelectedRows"
       @initialized="load"
     />
 
     <ParcelVectorExportDialog
       v-model="vectorVisible"
-      :rows="selectedRows"
+      :rows="manageableSelectedRows"
     />
   </section>
 </template>
@@ -161,6 +176,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import AddParcelDialog from "../components/survey/AddParcelDialog.vue";
+import AttachOrphanDialog from "../components/survey/AttachOrphanDialog.vue";
 import ParcelImportDialog from "../components/survey/ParcelImportDialog.vue";
 import ParcelInitializeDialog from "../components/survey/ParcelInitializeDialog.vue";
 import ParcelVectorExportDialog from "../components/survey/ParcelVectorExportDialog.vue";
@@ -170,6 +186,7 @@ import {
   exportParcelSketchPdf,
   exportParcelSurveyDocx,
   fetchCurrentSurveyBatch,
+  fetchOrphanParcels,
   fetchParcelsOverview,
   fetchSurveyBatches,
   persistSurveyPendingOperation,
@@ -189,6 +206,8 @@ const canManage = computed(() => authStore.hasPermission("contractors.manage"));
 const loading = ref(false);
 const exporting = ref(false);
 const items = ref([]);
+// 未挂接到任何承包户的地块（兜底分组）：以地块表为起点另查，不占承包方分页。
+const orphanItems = ref([]);
 const total = ref(0);
 const page = ref(1);
 const pageSize = ref(20);
@@ -306,12 +325,76 @@ function buildGroup(group) {
   };
 }
 
-const treeRows = computed(() => items.value.map(buildGroup));
+const treeRows = computed(() => {
+  const rows = items.value.map(buildGroup);
+  // 兜底分组：孤儿地块（无任何现势归属关系）以独立分组挂在列表末尾，
+  // 保证"没挂到承包户上的地块"也能看见并可挂接恢复。
+  const orphanGroup = buildOrphanGroup();
+  if (orphanGroup) rows.push(orphanGroup);
+  return rows;
+});
+
+/** 孤儿地块行：无承包户归属，仅用于展示与「挂接到承包户」入口。 */
+function toOrphanRow(parcel) {
+  const actual = actualAreaMu({ scmj: parcel.scmj });
+  return {
+    rowKey: `orphan-${parcel.dkbm}`,
+    isGroup: false,
+    isOrphan: true,
+    cbfbm: "",
+    cbfmc: "",
+    contractorUid: "",
+    dkmc: parcel.dkmc,
+    dkbm: parcel.dkbm,
+    imageNumber: parcel.imageNumber || "",
+    twoRoundArea: 0,
+    actualArea: actual,
+    delayArea: 0,
+    confirmedArea: actual,
+    landUseLabel: landUseLabel(parcel.tdlylx) || parcel.tdlylx || "",
+    parcelCategoryLabel: parcelCategoryLabel(parcel.dklb) || parcel.dklb || "",
+    basicFarmlandLabel: yesNoLabel(parcel.sfjbnt) || (parcel.sfjbnt === "1" ? "是" : "否"),
+    stockParcelLabel: "",
+    remark: parcel.dkbzxx || "",
+  };
+}
+
+function buildOrphanGroup() {
+  const parcels = orphanItems.value.map(toOrphanRow);
+  if (!parcels.length) return null;
+  return {
+    rowKey: "group-orphan",
+    isGroup: true,
+    isOrphan: true,
+    cbfbm: "",
+    cbfmc: "",
+    contractorUid: "",
+    dkmc: `未挂接地块(地块数:${parcels.length})`,
+    dkbm: "",
+    twoRoundArea: sumBy(parcels, "twoRoundArea"),
+    actualArea: sumBy(parcels, "actualArea"),
+    delayArea: sumBy(parcels, "delayArea"),
+    confirmedArea: sumBy(parcels, "confirmedArea"),
+    landUseLabel: "",
+    parcelCategoryLabel: "",
+    basicFarmlandLabel: "",
+    stockParcelLabel: "",
+    remark: "",
+    children: parcels,
+  };
+}
 
 // 已勾选的地块编码：勾选状态下同样用加重颜色显示。
 const selectedDkbmSet = computed(() => new Set(
   selectedRows.value.filter((row) => !row.isGroup && row.dkbm).map((row) => row.dkbm),
 ));
+
+// 勾选分流：孤儿地块只能「挂接到承包户」；删除/初始化/导出等常规批量操作
+// 都以非孤儿行为准，避免拿没有承包户归属的行去调按户接口。
+const orphanSelectedRows = computed(() => selectedRows.value.filter((row) => row.isOrphan && row.dkbm));
+const orphanSelectedCount = computed(() => orphanSelectedRows.value.length);
+const manageableSelectedRows = computed(() => selectedRows.value.filter((row) => !row.isOrphan));
+const manageableSelectedCount = computed(() => manageableSelectedRows.value.length);
 
 function isSelectableRow(row) {
   return !row.isGroup;
@@ -378,9 +461,13 @@ async function handleDelete() {
     ElMessage.warning("请先选择调查批次");
     return;
   }
-  const rows = selectedRows.value.filter((row) => !row.isGroup && row.dkbm);
+  const rows = selectedRows.value.filter((row) => !row.isGroup && row.dkbm && !row.isOrphan);
   if (!rows.length) {
-    ElMessage.warning("请先勾选要删除的承包地块");
+    ElMessage.warning(
+      orphanSelectedCount.value
+        ? "未挂接地块请使用「挂接到承包户」恢复归属"
+        : "请先勾选要删除的承包地块"
+    );
     return;
   }
   let reason = "";
@@ -424,6 +511,10 @@ async function handleDelete() {
 
 function handleRowDblClick(row) {
   if (row.isGroup) return;
+  if (row.isOrphan) {
+    ElMessage.warning("该地块未挂接承包户，请先勾选后使用「挂接到承包户」");
+    return;
+  }
   if (!batchId.value || !selectedBatch.value) {
     ElMessage.warning("请先选择调查批次");
     return;
@@ -466,7 +557,7 @@ function downloadBlob(data, filename) {
 
 function selectedExportItems() {
   return selectedRows.value
-    .filter((row) => !row.isGroup && row.dkbm)
+    .filter((row) => !row.isGroup && row.dkbm && !row.isOrphan)
     .map((row) => ({ cbfbm: row.cbfbm, dkbm: row.dkbm }));
 }
 
@@ -520,6 +611,31 @@ async function load() {
   } finally {
     loading.value = false;
   }
+  // 孤儿地块独立加载：失败不阻断主清单，仅在控制台可见（兜底分组直接缺席）。
+  try {
+    const { data } = await fetchOrphanParcels({
+      page: 1,
+      pageSize: 200,
+      keyword: keyword.value.trim() || undefined,
+    });
+    orphanItems.value = data.data.items || [];
+  } catch {
+    orphanItems.value = [];
+  }
+}
+
+const attachOrphanDialog = ref(null);
+
+function handleAttachOrphans() {
+  if (!batchId.value) {
+    ElMessage.warning("请先选择调查批次");
+    return;
+  }
+  if (!orphanSelectedRows.value.length) {
+    ElMessage.warning("请先勾选「未挂接地块」分组下的地块");
+    return;
+  }
+  attachOrphanDialog.value?.open(orphanSelectedRows.value);
 }
 
 function handleSearch() {

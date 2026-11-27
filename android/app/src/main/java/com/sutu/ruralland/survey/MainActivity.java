@@ -1,4 +1,4 @@
-package com.ztgeo.ruralland.survey;
+package com.sutu.ruralland.survey;
 
 import android.util.Log;
 

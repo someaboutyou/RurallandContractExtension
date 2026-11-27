@@ -52,6 +52,7 @@ CHANGE_TYPE_LABELS = {
     "remove_parcel": "移除地块",
     "swap_parcels": "地块互换",
     "transfer_parcels": "地块划转",
+    "attach_parcel": "挂接地块",
 }
 _ROLLBACK_LABEL = "回退操作"
 

@@ -47,7 +47,7 @@
         <el-descriptions-item label="地块名称">{{ selectedParcel.dkmc || '-' }}</el-descriptions-item>
         <el-descriptions-item label="实测面积">{{ formatSqmsAsMu(selectedParcel.scmj, '0 亩') }}</el-descriptions-item>
         <el-descriptions-item label="地块类别">
-          {{ dklbMap[selectedParcel.dklb] || selectedParcel.dklb || '-' }}
+          {{ parcelCategoryLabelOf(selectedParcel.dklb) || selectedParcel.dklb || '-' }}
         </el-descriptions-item>
       </el-descriptions>
 
@@ -89,6 +89,10 @@ import {
   isSplitGeneratedParcel,
 } from "../../utils/parcelStatusHelpers";
 import { formatSqmsAsMu } from "../../utils/areaUnits";
+import { useDictionary } from "../../composables/useDictionary";
+
+// NY/T 2539 C.7 地块类别代码表（dklb 值域 10/21-24；旧硬编码 01耕地… 是地类码，与 dklb 错位）
+const { labelOf: parcelCategoryLabelOf } = useDictionary("nyt2539_c07_parcel_category");
 
 const emit = defineEmits(["done"]);
 
@@ -99,7 +103,7 @@ const contractorUid = ref("");
 const parcels = ref([]);
 const preSelectedDkbm = ref(null);
 
-const dklbMap = { "01": "耕地", "02": "园地", "03": "林地", "04": "草地", "05": "养殖水面", "09": "其他" };
+
 
 function defaultForm() {
   return {

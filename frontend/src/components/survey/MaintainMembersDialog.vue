@@ -35,13 +35,8 @@
           </el-table-column>
           <el-table-column prop="relationToHead" label="关系" width="90">
             <template #default="{ row }">
-              <el-select v-model="row.relationToHead" size="small">
-                <el-option label="本人" value="01" />
-                <el-option label="配偶" value="02" />
-                <el-option label="子女" value="03" />
-                <el-option label="父母" value="06" />
-                <el-option label="兄弟姐妹" value="08" />
-                <el-option label="其他" value="09" />
+              <el-select v-model="row.relationToHead" size="small" filterable>
+                <el-option v-for="opt in relationOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
             </template>
           </el-table-column>
@@ -49,7 +44,7 @@
             <template #default="{ row }">
               <el-select v-model="row.isCoOwner" size="small">
                 <el-option label="是" value="1" />
-                <el-option label="否" value="0" />
+                <el-option label="否" value="2" />
               </el-select>
             </template>
           </el-table-column>
@@ -95,13 +90,8 @@
           </el-table-column>
           <el-table-column prop="relationToHead" label="关系" width="90">
             <template #default="{ row }">
-              <el-select v-model="row.relationToHead" size="small">
-                <el-option label="本人" value="01" />
-                <el-option label="配偶" value="02" />
-                <el-option label="子女" value="03" />
-                <el-option label="父母" value="06" />
-                <el-option label="兄弟姐妹" value="08" />
-                <el-option label="其他" value="09" />
+              <el-select v-model="row.relationToHead" size="small" filterable>
+                <el-option v-for="opt in relationOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
               </el-select>
             </template>
           </el-table-column>
@@ -186,8 +176,12 @@
 <script setup>
 import { reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
+import { useDictionary } from "../../composables/useDictionary";
 
 const emit = defineEmits(["done"]);
+
+// 与户主关系走国标字典 NY/T 2539 C.20（旧版硬编码 01-09 与字典冲突，已废弃）
+const { options: relationOptions, labelOf: relationLabelOf } = useDictionary("nyt2539_c20_relation_to_head");
 
 const visible = ref(false);
 const submitting = ref(false);
@@ -203,12 +197,8 @@ const form = reactive({
   reason: "",
 });
 
-const relationMap = {
-  "01": "户主", "02": "配偶", "03": "子女", "04": "子女",
-  "06": "父母", "08": "兄弟姐妹", "09": "其他",
-};
 function relationLabel(v) {
-  return relationMap[v] || v || "-";
+  return relationLabelOf(v) || v || "-";
 }
 
 function open(bid, cuid, memberList) {
@@ -230,7 +220,7 @@ function resetForm() {
 function addRow() {
   form.membersToAdd.push({
     name: "", gender: "1", idType: "1", idNo: "",
-    relationToHead: "09", noteCode: "", isCoOwner: "0",
+    relationToHead: "80", noteCode: "", isCoOwner: "2",
     isHouseholdHead: false, changeReason: "新生",
   });
 }
@@ -244,9 +234,9 @@ function addToUpdate(member) {
       gender: member.gender || "1",
       idType: member.idType || "1",
       idNo: member.idNo || "",
-      relationToHead: member.relationToHead || "09",
+      relationToHead: member.relationToHead || "80",
       noteCode: member.noteCode || "",
-      isCoOwner: member.isCoOwner || "0",
+      isCoOwner: member.isCoOwner === "0" ? "2" : member.isCoOwner || "2",
       isHouseholdHead: member.isHouseholdHead || false,
     });
     ElMessage.success(`${member.name} 已加入编辑列表`);

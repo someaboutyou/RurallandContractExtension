@@ -256,7 +256,7 @@
     <van-empty v-else description="未找到该承包方的调查数据" />
 
     <!-- 通用 picker（承包方表单用） -->
-    <van-popup :show="picker.visible" position="bottom" round>
+    <van-popup teleport="body" :show="picker.visible" position="bottom" round>
       <van-picker
         :title="picker.title"
         :columns="picker.options.map((o) => ({ text: o.label, value: o.value }))"
@@ -266,7 +266,7 @@
     </van-popup>
 
     <!-- 通用日期 picker -->
-    <van-popup :show="datePick.visible" position="bottom" round>
+    <van-popup teleport="body" :show="datePick.visible" position="bottom" round>
       <van-date-picker
         v-model="datePick.value"
         :title="datePick.title"
@@ -278,7 +278,7 @@
     </van-popup>
 
     <!-- 删除成员原因 picker -->
-    <van-popup :show="deleteReason.visible" position="bottom" round>
+    <van-popup teleport="body" :show="deleteReason.visible" position="bottom" round>
       <van-picker
         title="选择删除原因"
         :columns="DELETE_REASON_OPTIONS.map((o) => ({ text: o, value: o }))"
@@ -363,13 +363,15 @@ const TYPE_OPTIONS = [
 ];
 const ID_TYPE_OPTIONS = [
   { label: "居民身份证", value: "1" },
-  { label: "户口簿", value: "2" },
-  { label: "军官证", value: "3" },
+  { label: "军官证", value: "2" },
+  { label: "户口簿", value: "4" },
+  { label: "护照", value: "5" },
+  { label: "其他", value: "9" },
 ];
 const DELETE_REASON_OPTIONS = ["去世", "婚出", "迁出", "其他"];
 
 const MEMBER_GENDER_MAP = { "1": "男", "2": "女" };
-const MEMBER_ID_TYPE_MAP = { "1": "身份证", "2": "户口簿", "3": "军官证" };
+const MEMBER_ID_TYPE_MAP = { "1": "身份证", "2": "军官证", "4": "户口簿", "5": "护照", "9": "其他" };
 const extraStatusMap = { in_progress: "调查中", deregistered: "已注销" };
 
 const route = useRoute();

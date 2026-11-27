@@ -78,7 +78,7 @@ const diffViewer = ref(null);
 
 const typeMap = { "1": "农户", "2": "个人", "3": "单位" };
 const typeLabel = computed(() => typeMap[props.result.typeCode] || props.result.typeCode);
-const idTypeMap = { "1": "居民身份证", "2": "户口簿", "3": "军官证" };
+const idTypeMap = { "1": "居民身份证", "2": "军官证", "3": "机构代码证", "4": "户口簿", "5": "护照", "9": "其他" };
 const idTypeLabel = computed(() => idTypeMap[props.result.idType] || props.result.idType);
 
 const fieldKeyMap = {

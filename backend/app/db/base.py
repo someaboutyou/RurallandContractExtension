@@ -5,6 +5,23 @@ from app.models.dictionary import DictionaryItem
 from app.models.fbf import Fbf
 from app.models.issuer import Issuer
 from app.models.map_layer import MapLayer
+from app.models.nyt2539 import (
+    Cbjyqz,
+    CbjyqzQzbf,
+    CbjyqzQzhf,
+    CbjyqzQzzx,
+    Cbjyqzdjb,
+    Cjqy,
+    Dzdw,
+    Kzd,
+    Lzht,
+    Mzdw,
+    Qslyzlfj,
+    Xjqy,
+    Xzdw,
+    Zj,
+    Zjqy,
+)
 from app.models.permission import Permission
 from app.models.region import Region
 from app.models.request_attachment_template import RequestAttachmentTemplate
@@ -52,6 +69,21 @@ __all__ = [
     "UserRegionPermission",
     "Issuer",
     "MapLayer",
+    "Cbjyqz",
+    "CbjyqzQzbf",
+    "CbjyqzQzhf",
+    "CbjyqzQzzx",
+    "Cbjyqzdjb",
+    "Cjqy",
+    "Dzdw",
+    "Kzd",
+    "Lzht",
+    "Mzdw",
+    "Qslyzlfj",
+    "Xjqy",
+    "Xzdw",
+    "Zj",
+    "Zjqy",
     "RequestCase",
     "RequestCaseAttachment",
     "RequestCaseParticipant",

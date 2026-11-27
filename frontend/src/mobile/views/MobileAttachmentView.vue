@@ -50,7 +50,7 @@
       照片会自动压缩后上传；网络不佳时请等待提示成功后再离开本页。
     </p>
 
-    <van-popup v-model:show="categoryPickerVisible" position="bottom" round>
+    <van-popup teleport="body" v-model:show="categoryPickerVisible" position="bottom" round>
       <van-picker
         :columns="categoryColumns"
         title="选择附件类别"
@@ -68,6 +68,13 @@
       @confirm="onOcrConfirm"
     />
 
+    <!-- 图片校正层：拍照/选图后先裁剪旋转再上传（确认 photo=null 表示放弃） -->
+    <MobileImageEditor
+      v-model:show="editorVisible"
+      :photo="pendingPhoto"
+      @confirm="onEditorConfirm"
+    />
+
     <!-- 全屏自动扫描层：取景框 + 三条件自动抓拍 + 识别 -->
     <OcrScanOverlay
       v-if="ocrScanVisible"
@@ -76,7 +83,7 @@
     />
 
     <!-- 识别诊断层：显示 OCR 实际收到的裁框图 + 原生解码尺寸，截图回传即可定性 -->
-    <van-popup
+    <van-popup teleport="body"
       v-model:show="diagVisible"
       position="center"
       round
@@ -120,6 +127,7 @@ import { isOcrAvailable, recognizeImageBlob, rotateImageBlob } from "../ocr/ocr.
 import { detectDocType, detectHouseholdRegister, parseHouseholdRegister, parseIdCardBack, parseIdCardFront } from "../ocr/parser.js";
 import OcrResultDialog from "../components/OcrResultDialog.vue";
 import OcrScanOverlay from "../components/OcrScanOverlay.vue";
+import MobileImageEditor from "../components/MobileImageEditor.vue";
 import {
   VanButton,
   VanCell,
@@ -201,6 +209,10 @@ function onCategoryConfirm({ selectedOptions }) {
   categoryPickerVisible.value = false;
 }
 
+// ── 图片校正状态（拍照/选图后先裁剪旋转再上传）──────────────────
+const editorVisible = ref(false);
+const pendingPhoto = ref(null);
+
 async function onCapture(source) {
   if (!category.value) {
     showToast("请先选择附件类别");
@@ -215,25 +227,25 @@ async function onCapture(source) {
     return;
   }
 
-  uploading.value = true;
-  try {
-    const formData = new FormData();
-    formData.append("category", category.value);
-    formData.append("description", description.value || "");
-    formData.append("file", photo.blob, photo.fileName);
+  // 先进裁剪/旋转校正，确认后才上传（onEditorConfirm → uploadPhoto）
+  pendingPhoto.value = photo;
+  editorVisible.value = true;
+}
 
-    await uploadSurveyAttachment(batchId.value, contractorUid.value, formData);
-    showToast("上传成功");
-    description.value = "";
-    await loadAttachments();
-  } catch (error) {
-    showToast(error?.response?.data?.detail || "上传失败，请重试");
-  } finally {
-    if (photo?.previewUrl?.startsWith("blob:")) {
-      URL.revokeObjectURL(photo.previewUrl);
+/** 校正器回调：photo=null = 用户取消；有值 = 用校正后的图继续上传 */
+function onEditorConfirm(photo) {
+  const original = pendingPhoto.value;
+  pendingPhoto.value = null;
+  if (!photo) {
+    if (original?.previewUrl?.startsWith("blob:")) {
+      URL.revokeObjectURL(original.previewUrl);
     }
-    uploading.value = false;
+    return;
   }
+  if (original?.previewUrl?.startsWith("blob:")) {
+    URL.revokeObjectURL(original.previewUrl);
+  }
+  uploadPhoto(photo);
 }
 
 /**

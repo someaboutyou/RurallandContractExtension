@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$NonInteractive
 )
 
@@ -165,11 +165,67 @@ if (-not $spatialSchemaReady) {
     }
 }
 
+# ── AI orchestrator sidecar (AgentScope, port 8010) ─────────────────
+# Optional sidecar: skipped when neither layout is present (frontend AI
+# copilot falls back to direct mode). Two layouts:
+#   dev:    orchestrator\.venv (venv python + app sources)
+#   deploy: orchestrator\dist (compiled .pyd) + orchestrator\site-packages
+#           (relocatable pip --target deps, run by bundled runtime python)
+# Started like the backend (fire-and-forget), output captured to
+# runtime\logs\orchestrator*.log. stop-all.ps1 stops it via orchestrator.pid
+# + command-line match + port 8010 fallback.
+$orchestratorVenvPython = Join-Path $projectRoot "orchestrator\.venv\Scripts\python.exe"
+$orchestratorRuntimePython = Join-Path $projectRoot "runtime\windows\python\python.exe"
+$orchestratorDeployMain = Join-Path $projectRoot "orchestrator\dist\app\main.py"
+$orchestratorDeploySp = Join-Path $projectRoot "orchestrator\site-packages\agentscope"
+$orchestratorPort = 8010
+$orchestratorPython = $null
+$orchestratorAppDir = $null
+if (Test-Path $orchestratorVenvPython) {
+    $orchestratorPython = $orchestratorVenvPython
+    $orchestratorAppDir = "orchestrator"
+} elseif ((Test-Path $orchestratorDeployMain) -and (Test-Path $orchestratorDeploySp) -and (Test-Path $orchestratorRuntimePython)) {
+    $orchestratorPython = $orchestratorRuntimePython
+    $orchestratorAppDir = "orchestrator\dist"
+    # Start-Process 子进程继承当前环境：依赖从 site-packages 解析
+    $env:PYTHONPATH = Join-Path $projectRoot "orchestrator\site-packages"
+    $env:PYTHONNOUSERSITE = "1"
+}
+$orchestratorListening = @(Get-NetTCPConnection -LocalPort $orchestratorPort -State Listen -ErrorAction SilentlyContinue).Count -gt 0
+if (-not $orchestratorPython) {
+    Write-Host "Orchestrator runtime not found (no venv / no deploy layout), AI copilot falls back to direct mode."
+} elseif ($orchestratorListening) {
+    Write-Host "AI orchestrator already listening on port $orchestratorPort, skipping start."
+    $orchestratorListening = $true
+} else {
+    New-Item -ItemType Directory -Force -Path (Join-Path $runtimeRoot "logs") | Out-Null
+    $orchestratorArgs = @("-m", "uvicorn", "app.main:app", "--app-dir", $orchestratorAppDir, "--host", "127.0.0.1", "--port", "$orchestratorPort")
+    # NoNewWindow (not WindowStyle Hidden): PS 5.1 forbids combining WindowStyle
+    # with output redirection; the child inherits the (hidden) parent console.
+    $orchestratorProcess = Start-Process -FilePath $orchestratorPython -ArgumentList $orchestratorArgs `
+        -WorkingDirectory $projectRoot -NoNewWindow -PassThru `
+        -RedirectStandardOutput (Join-Path $runtimeRoot "logs\orchestrator.log") `
+        -RedirectStandardError (Join-Path $runtimeRoot "logs\orchestrator.err.log")
+    Set-Content -Path (Join-Path $stateDir "orchestrator.pid") -Value $orchestratorProcess.Id -Encoding ASCII
+    # Brief probe just to report status; a slow first import is not fatal.
+    for ($i = 0; $i -lt 10; $i++) {
+        if (@(Get-NetTCPConnection -LocalPort $orchestratorPort -State Listen -ErrorAction SilentlyContinue).Count -gt 0) { break }
+        Start-Sleep -Seconds 1
+    }
+    $orchestratorListening = @(Get-NetTCPConnection -LocalPort $orchestratorPort -State Listen -ErrorAction SilentlyContinue).Count -gt 0
+    if (-not $orchestratorListening) {
+        Write-Host "WARNING: AI orchestrator did not bind port $orchestratorPort within 10s; check runtime\logs\orchestrator.err.log"
+    }
+}
+
 Write-Host ""
 Write-Host "PostGIS:   127.0.0.1:$dbPort/$dbName"
 Write-Host "Redis:     127.0.0.1:$redisPort"
 Write-Host "GeoServer: http://127.0.0.1:8080/geoserver"
 Write-Host "Backend:   http://127.0.0.1:8000"
+if ($orchestratorListening) {
+    Write-Host "Copilot:   http://127.0.0.1:$orchestratorPort (AI orchestrator)"
+}
 if (Test-Path $frontendDist) {
     Write-Host "Frontend:  http://127.0.0.1:8000 (served by backend)"
 }

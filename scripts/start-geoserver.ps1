@@ -31,7 +31,7 @@ $layerDefs = @(
     @{ Name = "stbhhx";          Table = "stbhhx";          Title = "生态保护红线";       Srs = "EPSG:4490"; Style = "stbhhx";          HasJsonGeom = $false; GeomCol = "Shape";  Visible = $false; Order = 50 },
     @{ Name = "xzq";             Table = "xzq";             Title = "行政区";             Srs = "EPSG:4527"; Style = "xzq";             HasJsonGeom = $false; GeomCol = "SHAPE";  Visible = $false; Order = 60 },
     @{ Name = "xzqjx";           Table = "xzqjx";           Title = "行政区界线";         Srs = "EPSG:4527"; Style = "xzqjx";           HasJsonGeom = $false; GeomCol = "SHAPE";  Visible = $false; Order = 70 },
-    @{ Name = "yjjbntbhtb";      Table = "yjjbntbhtb";      Title = "永久基本农田保护图斑"; Srs = "EPSG:4527"; Style = "yjjbntbhtb";      HasJsonGeom = $false; GeomCol = "Shape";  Visible = $false; Order = 80 }
+    @{ Name = "jbntbhq";         Table = "jbntbhq";         Title = "基本农田保护区";       Srs = "EPSG:4527"; Style = "jbntbhq";         HasJsonGeom = $false; GeomCol = "Shape";  Visible = $false; Order = 80 }
 )
 
 $layerGroupName = "rural_land_layers"

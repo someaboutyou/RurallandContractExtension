@@ -6,7 +6,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.db.base import Base
 from app.db.init_db import seed_initial_data
-from app.db.migrations import upgrade_schema
+from app.db.migrations import pre_create_schema_fixups, upgrade_schema
 from app.db.sequences import ensure_business_sequences
 from app.db.session import SessionLocal, engine
 
@@ -20,6 +20,9 @@ BOOTSTRAP_RETRY_DELAY_SECONDS = 2.0
 
 
 def create_database_schema() -> None:
+    # ⛔ 必须先于 create_all：yjjbntbhtb → jbntbhq 改名。ORM 已按 jbntbhq 建模，
+    # 先 create_all 会造出一张同名空表，改名必撞表（见 pre_create_schema_fixups）。
+    pre_create_schema_fixups(engine)
     Base.metadata.create_all(bind=engine)
     upgrade_schema(engine)
     # 业务编号序列（batch_no / change_no / ...）：建在 schema 之后、seed 之前。

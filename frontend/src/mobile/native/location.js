@@ -57,22 +57,38 @@ export async function getCurrentPosition(options = {}) {
       }
     }
 
-    const position = await Geolocation.getCurrentPosition({
-      enableHighAccuracy,
-      timeout,
-      maximumAge,
-    });
+    try {
+      // ⚠️ 竞速超时：部分国产机（无 GMS）上 Fused 定位的 promise 可能永久挂起，
+      // 超过 nativeTimeout 仍无结果就强制走 WebView 兜底，保证按钮必有反馈。
+      const nativeTimeout = Math.min(timeout + 3000, 18000);
+      const position = await Promise.race([
+        Geolocation.getCurrentPosition({ enableHighAccuracy, timeout, maximumAge }),
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(new Error("native location timeout")), nativeTimeout),
+        ),
+      ]);
 
-    return {
-      longitude: position.coords.longitude,
-      latitude: position.coords.latitude,
-      accuracy: position.coords.accuracy,
-      timestamp: position.timestamp,
-      source: "native",
-    };
+      return {
+        longitude: position.coords.longitude,
+        latitude: position.coords.latitude,
+        accuracy: position.coords.accuracy,
+        timestamp: position.timestamp,
+        source: "native",
+      };
+    } catch (nativeError) {
+      // ⚠️ @capacitor/geolocation 的安卓实现用 Google Fused 定位：
+      // 没有 Google Play 服务的国产手机会直接失败（position unavailable）。
+      // 兜底走 WebView 的 navigator.geolocation —— Capacitor WebView 源是
+      // http://localhost（被视为安全上下文），geolocation API 可用。
+      return webGetCurrentPosition(options);
+    }
   }
 
   // ── 浏览器 / H5 兜底 ────────────────────────────────
+  return webGetCurrentPosition(options);
+}
+
+function webGetCurrentPosition({ enableHighAccuracy = true, timeout = 15000, maximumAge = 0 } = {}) {
   if (!("geolocation" in navigator)) {
     throw new Error("当前环境不支持定位");
   }

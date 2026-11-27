@@ -325,7 +325,7 @@ class SurveyServiceHouseholdMixin:
                 cyxb=item.get("gender", "1"),
                 cyzjlx=item.get("idType", "1"),
                 cyzjhm=item.get("idNo", ""),
-                yhzgx=item.get("relationToHead", "09"),
+                yhzgx=item.get("relationToHead", "80"),
                 cybz=item.get("noteCode"),
                 sfgyr=item.get("isCoOwner"),
                 cybzsm=item.get("note"),

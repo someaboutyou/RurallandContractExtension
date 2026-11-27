@@ -293,7 +293,7 @@ class SurveyServiceExcelTransferMixin:
                     "id_type": ID_TYPE_LABELS.get(m.cyzjlx, ""),
                     "id_no": m.cyzjhm or "",
                     "relation": labels.get((m.yhzgx or "").strip(), m.yhzgx or ""),
-                    "is_co_owner": YES if (m.sfgyr or "") == "1" else (NO if (m.sfgyr or "") == "0" else ""),
+                    "is_co_owner": YES if (m.sfgyr or "") == "1" else (NO if (m.sfgyr or "") == "2" else ""),
                     "note": m.cybzsm or "",
                 }
                 for m in members
@@ -570,8 +570,9 @@ class SurveyServiceExcelTransferMixin:
             relation_raw = (member.get("relation_raw") or "").strip()
             relation = name_to_code.get(relation_raw) or (relation_raw if relation_raw in label_codes else "")
             co_owner_raw = (member.get("is_co_owner_raw") or "").strip()
+            # NY/T 2539 C.19：1=是，2=否；旧表包里的 "0"（否）归一为 "2"
             is_co_owner = (
-                "1" if co_owner_raw in {YES, "1"} else ("0" if co_owner_raw in {NO, "0"} else "")
+                "1" if co_owner_raw in {YES, "1"} else ("2" if co_owner_raw in {NO, "0", "2"} else "")
             )
             members.append({
                 "name": name,
@@ -688,7 +689,7 @@ class SurveyServiceExcelTransferMixin:
                     "idType": member["id_type"] or _DEFAULT_ID_TYPE,
                     "idNo": member["id_no"],
                     "relationToHead": member["relation"] or _DEFAULT_RELATION,
-                    "isCoOwner": member["is_co_owner"] or "0",
+                    "isCoOwner": member["is_co_owner"] or "2",
                     "note": member["note"] or None,
                     "isHouseholdHead": member["is_head_label"],
                     "changeReason": member_change_reason,
@@ -893,7 +894,7 @@ class SurveyServiceExcelTransferMixin:
                     "idType": member["id_type"] or _DEFAULT_ID_TYPE,
                     "idNo": member["id_no"],
                     "relationToHead": member["relation"] or ("02" if member["is_head_label"] else _DEFAULT_RELATION),
-                    "isCoOwner": member["is_co_owner"] or "0",
+                    "isCoOwner": member["is_co_owner"] or "2",
                     "note": member["note"] or None,
                     "isHouseholdHead": member["is_head_label"],
                     "changeReason": IMPORT_MEMBER_CHANGE_REASON,

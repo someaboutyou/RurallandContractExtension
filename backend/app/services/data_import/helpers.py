@@ -201,6 +201,21 @@ def entity_key(file_type: str, data: dict) -> str | None:
         return data.get("cbhtbm")
     if file_type == "dk":
         return data.get("dkbm")
+    if file_type == "lzht" and data.get("lzhtbm"):
+        return data.get("lzhtbm")
+    if file_type in ("cbjyqzdjb", "cbjyqz") and data.get("cbjyqzbm"):
+        return data.get("cbjyqzbm")
+    if file_type == "cbjyqz_qzbf" and data.get("cbjyqzbm") and data.get("bfrq"):
+        return f"{data['cbjyqzbm']}:{data['bfrq']}"
+    if file_type == "cbjyqz_qzhf" and data.get("cbjyqzbm") and data.get("hfrq"):
+        return f"{data['cbjyqzbm']}:{data['hfrq']}"
+    if file_type == "cbjyqz_qzzx" and data.get("cbjyqzbm") and data.get("zxrq"):
+        return f"{data['cbjyqzbm']}:{data['zxrq']}"
+    if file_type == "qslyzlfj" and data.get("cbjyqzbm") and data.get("zlfjbh"):
+        return f"{data['cbjyqzbm']}:{data['zlfjbh']}"
+    # 规范空间层：标识码 BSM（缺 BSM 走缺键行通道，不阻断）
+    if file_type in ("kzd", "xjxzq", "xjqy", "cjqy", "zjqy", "qyjx", "dzdw", "xzdw", "mzdw", "zj", "jbntbhq"):
+        return str(data.get("bsm")) if data.get("bsm") else None
     return None
 
 
@@ -215,6 +230,34 @@ def field_map_for(file_type: str) -> dict[str, list[str]]:
     if fm is None:
         raise ValueError(f"unsupported data type: {file_type}")
     return fm
+
+
+#: NY/T 2539 规范补齐表的落库表名（其余 file_type 维持 survey_<type>_result 约定）
+_NYT2539_TARGET_TABLES: dict[str, str] = {
+    "lzht": "lzht",
+    "cbjyqzdjb": "cbjyqzdjb",
+    "cbjyqz": "cbjyqz",
+    "cbjyqz_qzbf": "cbjyqz_qzbf",
+    "cbjyqz_qzhf": "cbjyqz_qzhf",
+    "cbjyqz_qzzx": "cbjyqz_qzzx",
+    "qslyzlfj": "qslyzlfj",
+    "kzd": "kzd",
+    "xjxzq": "xzq",
+    "xjqy": "xjqy",
+    "cjqy": "cjqy",
+    "zjqy": "zjqy",
+    "qyjx": "xzqjx",
+    "dzdw": "dzdw",
+    "xzdw": "xzdw",
+    "mzdw": "mzdw",
+    "zj": "zj",
+    "jbntbhq": "jbntbhq",
+}
+
+
+def target_table_for(file_type: str) -> str:
+    """DataImportRow.target_table 的真实落库表名。"""
+    return _NYT2539_TARGET_TABLES.get(file_type) or f"survey_{file_type}_result"
 
 
 def apply_gdb_region_defaults(batch: DataImportBatch, data: dict) -> None:

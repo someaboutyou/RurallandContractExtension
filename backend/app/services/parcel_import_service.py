@@ -142,6 +142,11 @@ class ParcelImportService:
         return code_by_label.get(text_value, default or text_value)
 
     @staticmethod
+    def _normalize_yes_no(value) -> str:
+        """NY/T 2539 C.19 是否代码表归一：旧"否"值 '0' → 国标 '2'。"""
+        return "2" if value == "0" else (value or "")
+
+    @staticmethod
     def _ensure_batch(db: Session, batch_id: int, current_user: User) -> SurveyBatch:
         batch = db.get(SurveyBatch, batch_id)
         if batch is None:
@@ -697,7 +702,7 @@ class ParcelImportService:
                 dklb="10",
                 dldj="01",
                 tdyt="1",
-                sfjbnt="0",
+                sfjbnt="2",
                 scmj=Decimal("0"),
                 initialized_at=now,
             )
@@ -711,7 +716,7 @@ class ParcelImportService:
         parcel.tdlylx = row.get("tdlylx") or parcel.tdlylx
         parcel.dldj = self._code(maps, "grade", row.get("dldj", ""), parcel.dldj or "01")
         parcel.tdyt = self._code(maps, "land_use", row.get("tdyt", ""), parcel.tdyt or "1")
-        parcel.sfjbnt = row.get("sfjbnt") or parcel.sfjbnt or "0"
+        parcel.sfjbnt = self._normalize_yes_no(row.get("sfjbnt")) or parcel.sfjbnt or "2"
         parcel.scmj = row.get("scmj") or parcel.scmj or Decimal("0")
         parcel.dkdz = row.get("dkdz") or parcel.dkdz
         parcel.dkxz = row.get("dkxz") or parcel.dkxz

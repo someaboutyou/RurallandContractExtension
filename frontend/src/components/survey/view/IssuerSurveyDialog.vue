@@ -19,8 +19,11 @@
         <el-form-item label="负责人证件类型" prop="responsibleIdType">
           <el-select v-model="form.responsibleIdType">
             <el-option label="居民身份证" value="1" />
-            <el-option label="户口簿" value="2" />
-            <el-option label="军官证" value="3" />
+            <el-option label="军官证" value="2" />
+            <el-option label="机构代码证" value="3" />
+            <el-option label="户口簿" value="4" />
+            <el-option label="护照" value="5" />
+            <el-option label="其他" value="9" />
           </el-select>
         </el-form-item>
         <el-form-item label="负责人证件号码" prop="responsibleIdNo">

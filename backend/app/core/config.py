@@ -67,6 +67,22 @@ class Settings(BaseSettings):
     #: 开发调试时在 .env 里设 ENABLE_DOCS=true 打开。
     enable_docs: bool = False
 
+    # ---- AI 助手（页内 PageAgent）----
+    # 前端只请求本系统 /api/v1/llm/chat/completions，由后端代理转发到真正的
+    # OpenAI 兼容接口；API key 只存服务端 .env，永不下发到浏览器。
+    # llm_base_url 示例：
+    #   阿里云 DashScope：https://dashscope.aliyuncs.com/compatible-mode/v1
+    #   内网本地模型：    http://127.0.0.1:8001/v1（vLLM / Ollama 均 OpenAI 兼容）
+    # 三项都非空时前端 AI 助手才可用（/llm/config 返回 enabled=true）。
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = "qwen-plus"
+
+    # AI 助手编排服务（AgentScope sidecar，scripts/start-orchestrator.cmd）
+    copilot_orchestrator_url: str = "http://127.0.0.1:8010"
+    # 编排服务的工具回调打回主后端用的基址（多网卡/改端口部署时在 .env 覆写）
+    backend_public_base_url: str = "http://127.0.0.1:8000"
+
     # ⛔ 编码必须 utf-8-sig：install.ps1（PS 5.1 Set-Content -Encoding UTF8）等
     # Windows 工具写 .env 可能带 BOM，按裸 utf-8 读时首键名会变成 "\ufeffapp_name"，
     # 被 pydantic 当多余字段拒掉（extra_forbidden，目标机 init 阶段炸过）。utf-8-sig

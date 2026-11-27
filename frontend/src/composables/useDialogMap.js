@@ -13,6 +13,7 @@ import { Fill, Stroke, Style } from "ol/style";
 
 import { fetchMapLayers } from "../api/mapLayer";
 import { basemapConfigs } from "../config/mapLayers";
+import { createLocalTifLayer } from "./useGisTifLayer";
 
 const WMTS_CAPABILITIES_URL =
   "/geoserver/erlunyanbao/gwc/service/wmts?service=WMTS&version=1.0.0&request=GetCapabilities";
@@ -224,6 +225,7 @@ export function useDialogMap(targetRef) {
     if (activeConfig) {
       const layer = createBasemapLayer(activeConfig);
       if (layer) {
+        layer.setZIndex(0);
         basemapLayers.set(activeConfig.key, layer);
       }
     }
@@ -234,9 +236,13 @@ export function useDialogMap(targetRef) {
       console.warn("Failed to create survey_dk_result layer:", e);
       dkLayers = [];
     }
+    // 显式 zIndex 分层：底图 0 < 地块瓦片 10 < 本地TIF 20 < 矢量 30，
+    // 切换底图 / 动态加层都不会把上层盖住。
+    dkLayers.forEach((layer) => layer.setZIndex(10));
 
     parcelLayer = new VectorLayer({
       source: parcelSource,
+      zIndex: 30,
       style: (feature) => {
         const isSelected = feature.get("dkbm") === selectedParcelDkbm.value;
         const isHistorical = ["removed", "split_source"].includes(feature.get("resultStatus"));
@@ -291,7 +297,10 @@ export function useDialogMap(targetRef) {
       const config = basemapRows.value.find((c) => c.key === key);
       if (config) {
         newLayer = createBasemapLayer(config);
-        if (newLayer) basemapLayers.set(key, newLayer);
+        if (newLayer) {
+          newLayer.setZIndex(0);
+          basemapLayers.set(key, newLayer);
+        }
       }
     }
     if (newLayer) {
@@ -360,11 +369,61 @@ export function useDialogMap(targetRef) {
     mapRef.value?.updateSize();
   }
 
+  // ---- 本地 TIF 叠加（WebGLTile，纯客户端解析，见 useGisTifLayer.js）----
+  // 图层 zIndex 20：压在底图/地块瓦片之上、矢量与绘制草图之下，
+  // 保证"依据影像绘制地块"时地块线始终可见。
+  const tifLayers = ref([]);
+  let tifSeq = 0;
+
+  function findTifLayerOnMap(id) {
+    return mapRef.value?.getLayers().getArray().find((l) => l.get("tifId") === id) || null;
+  }
+
+  /**
+   * 叠加 TIF 影像：本地 File/Blob 或服务器 URL（/api/v1/tif-imagery/{id}/file）。
+   * @returns {Promise<{id: number, name: string, epsg: string, hasOverviews: boolean|null, visible: boolean, extent: number[]}>}
+   *          extent 为 EPSG:3857 坐标（供视图定位），失败时抛错（含可读 message）。
+   */
+  async function addTif(fileOrUrl, name) {
+    if (!mapRef.value) throw new Error("地图尚未初始化，无法叠加 TIF。");
+    const { layer, extent, sourceProjectionCode, fileName, hasOverviews } = await createLocalTifLayer(fileOrUrl, {
+      viewProjectionCode: "EPSG:3857",
+      name,
+    });
+    const id = ++tifSeq;
+    layer.set("tifId", id);
+    layer.setZIndex(20);
+    mapRef.value.addLayer(layer);
+    const meta = { id, name: fileName, epsg: sourceProjectionCode, hasOverviews, visible: true, extent };
+    tifLayers.value = [...tifLayers.value, meta];
+    return meta;
+  }
+
+  function removeLocalTif(id) {
+    const layer = findTifLayerOnMap(id);
+    if (layer && mapRef.value) {
+      mapRef.value.removeLayer(layer);
+      layer.getSource()?.dispose?.();
+    }
+    tifLayers.value = tifLayers.value.filter((t) => t.id !== id);
+  }
+
+  function toggleLocalTif(id, visible) {
+    const layer = findTifLayerOnMap(id);
+    layer?.setVisible(visible);
+    const meta = tifLayers.value.find((t) => t.id === id);
+    if (meta) meta.visible = visible;
+  }
+
   function destroyMap() {
     if (mapRef.value) {
+      for (const layer of mapRef.value.getLayers().getArray()) {
+        if (layer.get("tifId")) layer.getSource()?.dispose?.();
+      }
       mapRef.value.setTarget(undefined);
       mapRef.value = null;
     }
+    tifLayers.value = [];
     basemapLayers.clear();
     dkLayers = [];
     parcelLayer = null;
@@ -387,5 +446,9 @@ export function useDialogMap(targetRef) {
     clearSelection,
     updateMapSize,
     destroyMap,
+    tifLayers,
+    addTif,
+    removeLocalTif,
+    toggleLocalTif,
   };
 }

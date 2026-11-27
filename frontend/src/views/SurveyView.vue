@@ -12,7 +12,8 @@
             <el-option label="已跳过" value="skipped" />
           </el-select>
           <el-tooltip content="新建调查批次" placement="top">
-            <el-button v-if="canManage" :icon="Plus" circle type="success" size="small" @click="openCreateBatch" />
+            <!-- aria-label/title：GUI 执行器按文字找不到纯图标按钮，靠这两个属性命中 -->
+            <el-button v-if="canManage" :icon="Plus" circle type="success" size="small" aria-label="新建调查批次" title="新建调查批次" @click="openCreateBatch" />
           </el-tooltip>
         </div>
       </div>

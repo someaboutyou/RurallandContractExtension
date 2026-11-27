@@ -45,6 +45,11 @@ export function uploadImportGbPackage(batchId, formData) {
   });
 }
 
+// 确认后导入（区域冲突确认 / 非标准包发现清单确认），kind 区分 GDB / 国标包
+export function confirmImportPackage(batchId, storedFile, kind = "gb_package") {
+  return http.post(`/data-imports/${batchId}/package/confirm`, { storedFile, kind });
+}
+
 export function fetchImportProgress(batchId) {
   return http.get(`/data-imports/${batchId}/progress`);
 }

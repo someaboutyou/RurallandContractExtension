@@ -28,6 +28,7 @@ def list_request_workflow_options(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("requests.manage")),
 ):
+    """查询可用流程定义与申请类型映射选项。"""
     return {"data": request_workflow_mapping_service.list_workflow_options(db, current_user)}
 
 
@@ -47,6 +48,7 @@ def update_request_workflow_mapping(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("roles.manage")),
 ):
+    """更新申请类型与流程的映射。"""
     return {"data": request_workflow_mapping_service.update_mapping(db, mapping_id, payload.model_dump())}
 
 
@@ -56,5 +58,6 @@ def delete_request_workflow_mapping(
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("roles.manage")),
 ):
+    """删除申请类型与流程的映射。"""
     request_workflow_mapping_service.delete_mapping(db, mapping_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

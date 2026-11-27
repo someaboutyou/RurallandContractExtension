@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <el-dialog
     :model-value="modelValue"
     title="数据初始化"
@@ -342,7 +342,7 @@
         <div class="area-card">
           <div class="area-title">基本农田分析</div>
           <p class="sheet-tip">
-            基于勾选地块与永久基本农田保护图斑（yjjbntbhtb）做空间相交分析：相交 → 是否基本农田 = 是，否则 = 否。
+            基于勾选地块与永久基本农田保护图斑（jbntbhq）做空间相交分析：相交 → 是否基本农田 = 是，否则 = 否。
           </p>
           <el-button
             type="primary"

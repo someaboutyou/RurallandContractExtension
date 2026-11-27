@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import re
 import tempfile
 import zipfile
 from datetime import datetime, timezone
@@ -36,6 +37,7 @@ from .helpers import (
     parse_int,
     resolve_code_region,
     snapshot_model,
+    target_table_for,
 )
 from .core_helpers import ensure_import_survey_batch, finish_batch_import
 from .row_import import import_row
@@ -110,6 +112,7 @@ async def start_gdb_import_job(
     upload_file: UploadFile,
     current_user: User,
     background_tasks,
+    region_warnings: list[str] | None = None,
 ) -> dict:
     if not batch.region_code:
         raise HTTPException(
@@ -128,6 +131,35 @@ async def start_gdb_import_job(
     stored_path = storage_dir / f"{datetime.now():%Y%m%d%H%M%S}_{Path(filename).name}"
     stored_path.write_bytes(content)
 
+    # 区域占用冲突：不启动导入，返回确认信息等用户决定（确定才导，取消不导）
+    if region_warnings:
+        logger.info(
+            "GDB import needs region-conflict confirmation: batch_id=%s warnings=%s",
+            batch.id, region_warnings,
+        )
+        return {
+            "batchId": batch.id,
+            "jobId": "",
+            "status": "needs_confirmation",
+            "confirmReason": "region_conflict",
+            "kind": "gdb",
+            "started": False,
+            "storedFile": stored_path.name,
+            "warnings": region_warnings,
+        }
+    return launch_gdb_import_job(db, batch, stored_path, filename, upload_file.content_type, current_user, background_tasks)
+
+
+def launch_gdb_import_job(
+    db: Session,
+    batch: DataImportBatch,
+    stored_path: Path,
+    filename: str,
+    content_type: str | None,
+    current_user: User,
+    background_tasks,
+) -> dict:
+    """置批次 processing 并提交后台导入任务（直导 / 确认后导入共用）。"""
     job_id = f"gdb:{batch.id}:{datetime.now(timezone.utc).timestamp()}"
     batch.status = "processing"
     batch.source_type = "gdb"
@@ -143,7 +175,6 @@ async def start_gdb_import_job(
             "status": "queued",
             "message": "\u95e8\u2559\u2554\u2553\u2568\u256b \u2553\u2561\u256b\u255c \u2569\u2560\u255b\u2551\u2551\u256a\uff1a",
             "filename": filename,
-            "fileSize": len(content),
         },
     )
     background_tasks.add_task(
@@ -151,11 +182,35 @@ async def start_gdb_import_job(
         batch.id,
         str(stored_path),
         filename,
-        upload_file.content_type,
+        content_type,
         current_user.id,
         job_id,
     )
-    return {"batchId": batch.id, "jobId": job_id, "status": "queued"}
+    return {"batchId": batch.id, "jobId": job_id, "status": "queued", "started": True, "kind": "gdb"}
+
+
+def confirm_gdb_import_job(
+    db: Session,
+    batch: DataImportBatch,
+    stored_file: str,
+    current_user: User,
+    background_tasks,
+) -> dict:
+    """区域冲突确认后的 GDB 导入：校验已上传的 zip 存在后提交后台任务。"""
+    safe_name = Path(stored_file).name
+    if not safe_name or safe_name != stored_file:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="数据包文件名不合法，请重新上传",
+        )
+    stored_path = STORAGE_DIR / "data_imports" / str(batch.id) / safe_name
+    if not stored_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="已上传的数据包不存在或已被清理，请重新上传",
+        )
+    display_name = re.sub(r"^\d{14}_", "", safe_name)
+    return launch_gdb_import_job(db, batch, stored_path, display_name, None, current_user, background_tasks)
 
 
 # ===========================================================================
@@ -311,9 +366,12 @@ def process_gdb_layers(
 
     # ── 源坐标系闸门（在写任何一行数据之前）──────────────────────────────────
     # 部署初始化时已固化目标坐标系（app/core/crs.py / system_config.target_srid），
-    # 几何图层（cbdkxx / dk）的源坐标系不是它就整包拒绝导入 —— 错带数据一旦
+    # 几何图层的源坐标系不是它就整包拒绝导入 —— 错带数据一旦
     # 打标签入库是静默错坐标，必须在这里显式拦下。
-    _CRS_GATE_GEOMETRY_TYPES = ("cbdkxx", "dk")
+    _CRS_GATE_GEOMETRY_TYPES = (
+        "cbdkxx", "dk", "kzd", "xjxzq", "xjqy", "cjqy", "zjqy", "qyjx",
+        "dzdw", "xzdw", "mzdw", "zj", "jbntbhq",
+    )
     geometry_layer_names = [
         layer_map[file_type] for file_type in _CRS_GATE_GEOMETRY_TYPES if file_type in layer_map
     ]
@@ -451,7 +509,7 @@ def process_gdb_layer(
                 entity_key=item["entity_key"],
                 operation_type="insert",
                 status="pending",
-                target_table=f"survey_{file_type}_result",
+                target_table=target_table_for(file_type),
                 raw_data=item["raw"],
                 normalized_data=item["normalized"],
             )

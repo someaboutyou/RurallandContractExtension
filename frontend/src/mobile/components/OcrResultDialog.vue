@@ -1,5 +1,5 @@
 <template>
-  <van-popup
+  <van-popup teleport="body"
     :show="show"
     position="bottom"
     round

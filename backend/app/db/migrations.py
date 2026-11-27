@@ -1,11 +1,85 @@
+import logging
+
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 from app.core.crs import get_target_srid, srid_display_name
 
+logger = logging.getLogger(__name__)
+
 #: 本进程的目标坐标系（安装期选定、首次启动固化进 system_config，见 _upgrade_system_config）。
 #: 此后库内空间数据只用这一个坐标系；env 改成别的值会在启动时被校验拦下。
 TARGET_SRID = get_target_srid()
+
+
+def _columns_of(connection, table_name: str) -> set[str]:
+    """information_schema 取列名集合（exec_driver_sql 版，避免 inspector 缓存干扰）。"""
+    rows = connection.exec_driver_sql(
+        "SELECT column_name FROM information_schema.columns "
+        f"WHERE table_schema='public' AND table_name='{table_name}'"
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+def pre_create_schema_fixups(engine: Engine) -> None:
+    """create_all 之前的结构修正（必须早于 ORM 建表，由 bootstrap 调用）。
+
+    yjjbntbhtb → jbntbhq（NY/T 2539-2016 表A.13 基本农田保护区）：新导入/
+    导出链路按规范层名 jbntbhq 建模，若先 create_all 会以 jbntbhq 名字造出
+    一张只含少量列的空表，后续改名必撞表。因此改名放最前面：
+
+    - ``yjjbntbhtb`` 存在且 ``jbntbhq`` 不存在 → RENAME；
+    - 改名后补规范字段 ``BHQBH``（保护区编号 Char13）/ ``JBNTMJM``（面积(亩)
+      Float），其余三调字段保留不动；
+    - 顺带把 ``xzq.XZQDM`` 放宽到 varchar(14)（规范 XJXZQ.XZQDM 是 Char14，
+      旧表 varchar(9) 装不下县级 14 位码）。
+
+    幂等：两表都不存在（全新库）时什么也不做，jbntbhq 由
+    ``_upgrade_spatial_tables`` 建全。
+    """
+    with engine.begin() as connection:
+        exists_old = connection.exec_driver_sql(
+            "SELECT to_regclass('public.yjjbntbhtb') IS NOT NULL"
+        ).scalar()
+        exists_new = connection.exec_driver_sql(
+            "SELECT to_regclass('public.jbntbhq') IS NOT NULL"
+        ).scalar()
+        renamed = False
+        if exists_old and not exists_new:
+            connection.exec_driver_sql("ALTER TABLE public.yjjbntbhtb RENAME TO jbntbhq")
+            renamed = True
+            logger.info("空间底图表改名完成：yjjbntbhtb → jbntbhq（NY/T 2539 表A.13）")
+        if renamed or exists_new:
+            columns = _columns_of(connection, "jbntbhq")
+            if columns and "BHQBH" not in columns:
+                connection.exec_driver_sql('ALTER TABLE public.jbntbhq ADD COLUMN "BHQBH" varchar(13)')
+            if columns and "JBNTMJM" not in columns:
+                connection.exec_driver_sql('ALTER TABLE public.jbntbhq ADD COLUMN "JBNTMJM" numeric')
+        xzq_exists = connection.exec_driver_sql(
+            "SELECT to_regclass('public.xzq') IS NOT NULL"
+        ).scalar()
+        if xzq_exists:
+            columns = _columns_of(connection, "xzq")
+            if columns and "XZQDM" in columns:
+                connection.exec_driver_sql('ALTER TABLE public.xzq ALTER COLUMN "XZQDM" TYPE varchar(14)')
+        # cbjyqzdjb.DKBYT 是建模笔误（规范 表B.8 字段名 = DKSYT 地块示意图，
+        # Varbin(254)）：已按旧名建表的环境在此收敛为规范名。
+        djb_exists = connection.exec_driver_sql(
+            "SELECT to_regclass('public.cbjyqzdjb') IS NOT NULL"
+        ).scalar()
+        if djb_exists:
+            raw_cols = _columns_of(connection, "cbjyqzdjb")
+            columns = {c.upper() for c in raw_cols}
+            if columns and "DKSYT" not in columns and "DKBYT" in columns:
+                actual = next(c for c in raw_cols if c.upper() == "DKBYT")
+                connection.exec_driver_sql(
+                    f'ALTER TABLE public.cbjyqzdjb RENAME COLUMN "{actual}" TO dksyt'
+                )
+            elif "dksyt" not in raw_cols and "DKSYT" in raw_cols:
+                # 历史运行曾用带引号大写建列，统一收敛为小写（与整表口径一致）。
+                connection.exec_driver_sql(
+                    'ALTER TABLE public.cbjyqzdjb RENAME COLUMN "DKSYT" TO dksyt'
+                )
 
 
 def _upgrade_gb_import_trace_columns(engine: Engine) -> None:
@@ -89,11 +163,45 @@ def upgrade_schema(engine: Engine) -> None:
     _upgrade_cbht_contract_columns(engine)
     _upgrade_gb_import_trace_columns(engine)
     _upgrade_fbf_review_columns(engine)
+    _upgrade_boundary_nyt2539_columns(engine)
+    _upgrade_map_layer_jbntbhq_keys(engine)
     _upgrade_data_export_progress(engine)
     _upgrade_member_sheet_places(engine)
     _upgrade_member_sheet_flow_split(engine)
     _seed_survey_org_setting(engine)
     _seed_app_download_setting(engine)
+    _normalize_sfgyr_yes_no_code(engine)
+
+
+def _normalize_sfgyr_yes_no_code(engine: Engine) -> None:
+    """C.19 是否代码表字段对齐（幂等）：'0'（旧"否"）→ '2'（国标"否"）。
+
+    NY/T 2539 C.19 值域为 1=是，2=否。旧版前端把"否"硬编码写 '0'，不在国标
+    值域内，涉及四列：
+      - survey_cbf_jtcy_base/result.sfgyr（是否共有人）
+      - survey_dk_base/result.sfjbnt（是否基本农田）
+      - survey_cbdkxx_base/result.sfqqqg（是否确权确股）
+    导入链路（row_import）与 excel_transfer 已同步做归一兜底。
+    """
+    inspector = inspect(engine)
+    targets = [
+        ("survey_cbf_jtcy_base", "sfgyr"),
+        ("survey_cbf_jtcy_result", "sfgyr"),
+        ("survey_dk_base", "sfjbnt"),
+        ("survey_dk_result", "sfjbnt"),
+        ("survey_cbdkxx_base", "sfqqqg"),
+        ("survey_cbdkxx_result", "sfqqqg"),
+    ]
+    for table_name, column in targets:
+        if not inspector.has_table(table_name):
+            continue
+        columns = {c["name"] for c in inspect(engine).get_columns(table_name)}
+        if column not in columns:
+            continue
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                f"UPDATE {table_name} SET {column} = '2' WHERE {column} = '0'"
+            )
 
 
 def _upgrade_data_import_operations(engine: Engine) -> None:
@@ -181,6 +289,74 @@ def _upgrade_system_config(engine: Engine) -> None:
                     "库内空间数据只能按固化带号读写。若确实要换投影带，请在无数据时重建数据库，"
                     "或使用全库投影迁移工具（ST_Transform 全部空间表并重算界址点坐标）后再启动。"
                 )
+
+
+def _upgrade_boundary_nyt2539_columns(engine: Engine) -> None:
+    """JZD/JZX 补 NY/T 2539 必填要素列（表A.11 / 表A.12）。
+
+    - ``survey_jzd_result``：bsm / ysdm / jzdlx
+    - ``survey_jzx_result``：bsm / ysdm / jzxz / jzxh
+
+    BSM（标识码）挂库级序列 DEFAULT nextval 兜底：界址点/线的写入点分散
+    （国标包推导、界址编辑等），应用层逐个补写容易漏；列上带 DEFAULT 后，
+    任何不带 bsm 的 INSERT 都能自动拿到唯一标识码。存量行用同一序列回填。
+    """
+    inspector = inspect(engine)
+    spec = {
+        "survey_jzd_result": (("bsm", "INTEGER"), ("ysdm", "VARCHAR(6)"), ("jzdlx", "VARCHAR(1)")),
+        "survey_jzx_result": (("bsm", "INTEGER"), ("ysdm", "VARCHAR(6)"), ("jzxz", "VARCHAR(6)"), ("jzxh", "VARCHAR(10)")),
+    }
+    with engine.begin() as connection:
+        for table_name, columns in spec.items():
+            if not inspector.has_table(table_name):
+                continue
+            existing = _columns_of(connection, table_name)
+            for column_name, column_type in columns:
+                if column_name not in existing:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_type}"
+                    )
+            seq_name = f"{table_name}_bsm_seq"
+            connection.exec_driver_sql(f"CREATE SEQUENCE IF NOT EXISTS {seq_name}")
+            # 游标顶到 max(bsm) 之后（只前进、不回退；空表 max 为 NULL 按 0 处理）
+            floor = connection.exec_driver_sql(
+                f"SELECT coalesce(max(bsm), 0) FROM {table_name}"
+            ).scalar() or 0
+            row = connection.exec_driver_sql(
+                f"SELECT last_value, is_called FROM {seq_name}"
+            ).first()
+            consumed = int(row[0]) if row and row[1] else (int(row[0]) - 1 if row else 0)
+            if floor > consumed:
+                connection.exec_driver_sql(f"SELECT setval('{seq_name}', {int(floor)}, true)")
+            # 回填存量行
+            connection.exec_driver_sql(
+                f"UPDATE {table_name} SET bsm = nextval('{seq_name}') WHERE bsm IS NULL"
+            )
+            # 未来 INSERT 不带 bsm 时由 DEFAULT 兜底
+            connection.exec_driver_sql(
+                f"ALTER TABLE {table_name} ALTER COLUMN bsm SET DEFAULT nextval('{seq_name}')"
+            )
+
+
+def _upgrade_map_layer_jbntbhq_keys(engine: Engine) -> None:
+    """map_layers 种子行随 jbntbhq 改名同步（幂等）。
+
+    seed 是「缺则补」，已部署库里的旧行（key=yjjbntbhtb、URL/样式带旧名）
+    不会被覆盖，这里显式改 key / service_url / service_config 内的层名与样式名。
+    """
+    inspector = inspect(engine)
+    if not inspector.has_table("map_layers"):
+        return
+    with engine.begin() as connection:
+        connection.exec_driver_sql("UPDATE map_layers SET key = 'jbntbhq' WHERE key = 'yjjbntbhtb'")
+        connection.exec_driver_sql(
+            "UPDATE map_layers SET service_url = replace(service_url, 'yjjbntbhtb', 'jbntbhq') "
+            "WHERE strpos(service_url, 'yjjbntbhtb') > 0"
+        )
+        connection.exec_driver_sql(
+            "UPDATE map_layers SET service_config = replace(service_config, 'yjjbntbhtb', 'jbntbhq') "
+            "WHERE strpos(coalesce(service_config, ''), 'yjjbntbhtb') > 0"
+        )
 
 
 def _upgrade_data_export_progress(engine: Engine) -> None:
@@ -1632,9 +1808,20 @@ def _upgrade_request_attachment_templates(engine: Engine) -> None:
 
 def _upgrade_spatial_tables(engine: Engine) -> None:
     inspector = inspect(engine)
+    # 兜底改名（pre_create_schema_fixups 正常已在 create_all 前处理）
+    with engine.begin() as connection:
+        exists_old = connection.exec_driver_sql(
+            "SELECT to_regclass('public.yjjbntbhtb') IS NOT NULL"
+        ).scalar()
+        exists_new = connection.exec_driver_sql(
+            "SELECT to_regclass('public.jbntbhq') IS NOT NULL"
+        ).scalar()
+        if exists_old and not exists_new:
+            connection.exec_driver_sql("ALTER TABLE public.yjjbntbhtb RENAME TO jbntbhq")
+            logger.info("空间底图表改名完成（兜底路径）：yjjbntbhtb → jbntbhq")
     missing = [
         table
-        for table in ("czkfbj", "dltb", "gdbhmb", "stbhhx", "xzq", "xzqjx", "yjjbntbhtb")
+        for table in ("czkfbj", "dltb", "gdbhmb", "stbhhx", "xzq", "xzqjx", "jbntbhq")
         if not inspector.has_table(table)
     ]
 
@@ -1829,16 +2016,17 @@ def _upgrade_spatial_tables(engine: Engine) -> None:
                 """
             )
 
-        if "yjjbntbhtb" in missing:
+        if "jbntbhq" in missing:
             connection.exec_driver_sql(
                 f"""
-                CREATE TABLE public.yjjbntbhtb (
+                CREATE TABLE public.jbntbhq (
                     "OBJECTID" int8 NOT NULL,
                     "Shape" public.geometry(multipolygon, {TARGET_SRID}) NULL,
                     "BSM" varchar(18) NULL,
                     "YSDM" varchar(10) NULL,
                     "XZQDM" varchar(12) NULL,
                     "XZQMC" varchar(100) NULL,
+                    "BHQBH" varchar(13) NULL,
                     "YJJBNTTBBH" varchar(20) NULL,
                     "TBBH" varchar(8) NULL,
                     "DLBM" varchar(5) NULL,
@@ -1850,7 +2038,8 @@ def _upgrade_spatial_tables(engine: Engine) -> None:
                     "KCDLBM" varchar(5) NULL,
                     "KCXS" numeric NULL,
                     "KCMJ" numeric NULL,
-                    "YJJBNTMJ" numeric NULL,
+                    "JBNTMJ" numeric NULL,
+                    "JBNTMJM" numeric NULL,
                     "GDLX" varchar(2) NULL,
                     "GDPDJB" varchar(2) NULL,
                     "GGBZL" varchar(10) NULL,
@@ -1888,9 +2077,36 @@ def _upgrade_spatial_tables(engine: Engine) -> None:
                     "Shape_Length" numeric NULL,
                     "Shape_Area" numeric NULL,
                     "WDGD_YS" varchar(10) NULL,
-                    CONSTRAINT yjjbntbhtb_pkey PRIMARY KEY ("OBJECTID")
+                    CONSTRAINT jbntbhq_pkey PRIMARY KEY ("OBJECTID")
                 )
                 """
+            )
+
+        # 改名升级路径：旧 jbntbhq（原 yjjbntbhtb）缺规范字段时补齐
+        if "jbntbhq" not in missing:
+            columns = _columns_of(connection, "jbntbhq")
+            if columns and "BHQBH" not in columns:
+                connection.exec_driver_sql('ALTER TABLE public.jbntbhq ADD COLUMN "BHQBH" varchar(13)')
+            if columns and "JBNTMJM" not in columns:
+                connection.exec_driver_sql('ALTER TABLE public.jbntbhq ADD COLUMN "JBNTMJM" numeric')
+
+        # 底图表 OBJECTID 挂序列默认值：规范导入（XJXZQ/QYJX/JBNTBHQ 层）按
+        # BSM 覆盖写入时需要服务端生成主键；游标顶过存量最大值。
+        for table_name in ("xzq", "xzqjx", "jbntbhq"):
+            if not inspector.has_table(table_name):
+                continue
+            seq_name = f"{table_name}_objectid_seq"
+            connection.exec_driver_sql(f'CREATE SEQUENCE IF NOT EXISTS "{seq_name}"')
+            floor = connection.exec_driver_sql(
+                f'SELECT coalesce(max("OBJECTID"), 0) FROM public.{table_name}'
+            ).scalar() or 0
+            row = connection.exec_driver_sql(f'SELECT last_value, is_called FROM "{seq_name}"').first()
+            consumed = int(row[0]) if row and row[1] else (int(row[0]) - 1 if row else 0)
+            if floor > consumed:
+                connection.exec_driver_sql(f'SELECT setval(\'"{seq_name}"\', {int(floor)}, true)')
+            connection.exec_driver_sql(
+                f'ALTER TABLE public.{table_name} ALTER COLUMN "OBJECTID" '
+                f"SET DEFAULT nextval('{seq_name}')"
             )
 
         spatial_index_specs = (
@@ -1900,8 +2116,32 @@ def _upgrade_spatial_tables(engine: Engine) -> None:
             ("stbhhx", "Shape"),
             ("xzq", "SHAPE"),
             ("xzqjx", "SHAPE"),
-            ("yjjbntbhtb", "Shape"),
+            ("jbntbhq", "Shape"),
         )
+
+        # NY/T 2539 规范空间层（ORM 建表，模型不含几何列）：
+        # create_all 之后补 Shape 几何列 + GiST 索引
+        spec_spatial_layers = (
+            ("kzd", "point"),
+            ("xjqy", "multipolygon"),
+            ("cjqy", "multipolygon"),
+            ("zjqy", "multipolygon"),
+            ("dzdw", "point"),
+            ("xzdw", "multilinestring"),
+            ("mzdw", "multipolygon"),
+            ("zj", "point"),
+        )
+        for table_name, geom_type in spec_spatial_layers:
+            if not inspector.has_table(table_name):
+                continue
+            columns = _columns_of(connection, table_name)
+            if columns and "shape" not in {c.lower() for c in columns}:
+                connection.exec_driver_sql(
+                    f'ALTER TABLE public.{table_name} ADD COLUMN "Shape" '
+                    f"public.geometry({geom_type}, {TARGET_SRID})"
+                )
+            spatial_index_specs = spatial_index_specs + ((table_name, "Shape"),)
+
         for table_name, geom_column in spatial_index_specs:
             if not inspector.has_table(table_name) and table_name not in missing:
                 continue

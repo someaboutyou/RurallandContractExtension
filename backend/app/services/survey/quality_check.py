@@ -41,7 +41,7 @@ CHECK_ITEMS: list[dict] = [
     {"key": "card_no", "label": "证件号码重复", "description": "全批次家庭成员证件号码查重"},
     {"key": "fbf", "label": "发包方信息", "description": "发包方负责人、调查员、调查日期等完整性"},
     {"key": "cbf", "label": "承包方信息", "description": "承包方编码、证件、联系方式、家庭成员关系"},
-    {"key": "land", "label": "承包地块信息", "description": "地块编码、面积、四至、指界人、空间图形"},
+    {"key": "land", "label": "承包地块信息", "description": "地块编码、面积、四至、指界人、空间图形、无承包方地块"},
     {"key": "contract", "label": "合同与权证", "description": "承包地块与承包合同台账的勾稽关系"},
 ]
 
@@ -603,11 +603,27 @@ def _check_land(ctx: dict, writer: _RecordWriter, tick) -> None:
         if dkbm:
             owner_by_dkbm.setdefault(dkbm, (cb_base.cbfbm, cbfmc_by_cbfbm.get(cb_base.cbfbm, "")))
 
+    # 现势归属（剔除 removed / split_source 关系行），口径与「承包地块」树形清单
+    # 的可见性一致：不在现势归属里的地块在清单上不可见 → 报「地块无承包方」。
+    active_owner_dkbm: set[str] = set()
+    for cb_base, cb_result in ctx["cbdk_pairs"]:
+        if cb_result is not None and str(cb_result.result_status or "normal") in ("removed", "split_source"):
+            continue
+        dkbm = str((cb_result.dkbm if cb_result else cb_base.dkbm) or "")
+        if dkbm:
+            active_owner_dkbm.add(dkbm)
+
     for base, result in ctx["dk_pairs"]:
         target = result or base
         where = f"地块:{target.dkmc or ''}({target.dkbm})"
         owner = owner_by_dkbm.get(str(target.dkbm or ""), ("", ""))
         common = {"dkbm": target.dkbm, "cbfbm": owner[0], "cbfmc": owner[1]}
+        if (
+            str(target.dkbm or "")
+            and str(getattr(target, "result_status", "normal") or "normal") != "removed"
+            and str(target.dkbm) not in active_owner_dkbm
+        ):
+            writer.add("land", "error", f"{where}无承包方(未挂接到任何承包户)!", **common)
         if _is_blank(target.dkmc):
             writer.add("land", "warn", f"地块编码为:{target.dkbm}的地块名称未填写!", **common)
         if len(str(target.dkbm or "")) != 19:

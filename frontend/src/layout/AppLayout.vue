@@ -4,8 +4,15 @@
       <div class="app-topbar-inner">
         <RouterLink to="/gis" class="brand">
           <div>
-            <div class="brand-title">农村承包经营权</div>
-            <div class="brand-subtitle">一体化平台</div>
+            <div class="brand-title">
+              <span class="brand-ai-badge">AI+</span>
+              <span class="brand-title-text">智能延包 · 承包经营权二轮延包系统</span>
+            </div>
+            <div class="brand-subtitle">
+              <span class="brand-vendor">坤元智图</span>
+              <span class="brand-subtitle-divider" aria-hidden="true"></span>
+              <span>一体化平台</span>
+            </div>
           </div>
         </RouterLink>
 
@@ -109,6 +116,10 @@
         <RouterView />
       </section>
     </main>
+
+    <!-- AI 助手（页内 PageAgent）：悬浮按钮 + 抽屉聊天面板。
+         仅 PC 端壳挂载；移动端（/m/*）布局不含本组件。 -->
+    <CopilotPanel />
   </div>
 </template>
 
@@ -120,6 +131,7 @@ import qrcode from "qrcode-generator";
 
 import { fetchAppDownloadUrl } from "../api/system";
 import { useAuthStore } from "../stores/auth";
+import CopilotPanel from "../components/CopilotPanel.vue";
 
 const REQUEST_MODULE_PERMISSIONS = [
   "requests.manage",

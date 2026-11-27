@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">延包调查</string>
     <string name="title_activity_main">延包调查</string>
-    <string name="package_name">com.ztgeo.ruralland.survey</string>
-    <string name="custom_url_scheme">com.ztgeo.ruralland.survey</string>
+    <string name="package_name">com.sutu.ruralland.survey</string>
+    <string name="custom_url_scheme">com.sutu.ruralland.survey</string>
 </resources>

@@ -1,6 +1,7 @@
 <template>
-  <div class="m-shell">
+  <div class="m-shell" :class="{ 'm-shell--no-navbar': !showNavbar }">
     <van-nav-bar
+      v-if="showNavbar"
       :title="title"
       :left-arrow="canGoBack"
       fixed
@@ -18,13 +19,14 @@
         include 匹配的是 SFC 文件名推断出的组件名（Vue 3.2.34+），改名时同步这里。
       -->
       <router-view v-slot="{ Component }">
-        <keep-alive :include="['MobileTaskListView', 'MobileProfileView']">
+        <keep-alive :include="['MobileTaskListView', 'MobileProfileView', 'MobileMapView']">
           <component :is="Component" />
         </keep-alive>
       </router-view>
     </div>
 
     <van-tabbar v-if="showTabbar" route fixed placeholder>
+      <van-tabbar-item to="/m/map" icon="location-o">地图</van-tabbar-item>
       <van-tabbar-item to="/m/tasks" icon="todo-list-o">待调查</van-tabbar-item>
       <van-tabbar-item to="/m/profile" icon="user-o">我的</van-tabbar-item>
     </van-tabbar>
@@ -53,6 +55,8 @@ const router = useRouter();
 const title = computed(() => route.meta?.mobileTitle || "延包调查");
 const showTabbar = computed(() => route.meta?.mobileTabbar !== false);
 const canGoBack = computed(() => route.meta?.mobileBack !== false);
+/** 地图页等全屏页面设 meta.mobileNavbar=false 隐藏导航栏（顶部不留白） */
+const showNavbar = computed(() => route.meta?.mobileNavbar !== false);
 
 function onBack() {
   if (window.history.length > 1) {
@@ -74,5 +78,10 @@ function onBack() {
 
 .m-body {
   min-height: calc(100vh - 46px);
+}
+
+/* 隐藏导航栏的页面（地图）：内容区吃满「视口 - tabbar」，杜绝滚动条 */
+.m-shell--no-navbar .m-body {
+  min-height: calc(100vh - 50px);
 }
 </style>

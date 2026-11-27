@@ -23,7 +23,7 @@ export function useSplitParcel(ctx) {
   const {
     mapRef, mapReady, initMap, focusParcel,
     draftSource, geoJsonFormat,
-    stopDraw, ensureDraftLayer, ensureSnap,
+    stopDraw, ensureDraftLayer, ensureSnap, loadSnapParcels,
     writeDraftGeometry, writeCurrentDraftGeometry, fitToDraftGeometry,
   } = draftMap;
 
@@ -481,6 +481,8 @@ export function useSplitParcel(ctx) {
     ensureDraftLayer();
     mapRef.value?.updateSize();
     focusParcel(parcel.dkbm);
+    // 异步拉周边地块矢量供捕捉（不阻塞；同 useAddParcelGeometry 口径）
+    loadSnapParcels(props.batchId, props.contractorUid);
     ElMessage.info("请在工具栏下方选择上传 SHP、绘图切割，或切换到按面积切割。");
   }
 

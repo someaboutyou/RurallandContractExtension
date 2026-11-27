@@ -25,6 +25,13 @@ logger = logging.getLogger(__name__)
 # 几何计算（ST_Area、切割二分）天然是 ㎡，仅"按面积切割"的目标面积入参需要 ㎡→亩 换算。
 SQM_PER_MU = 666.6666667
 
+# 共边吸附（Snap）绘制产生的细小缝合搭接不算重叠：
+# 吸附顶点落在邻户边线上，但两吸附点之间画的是直弦，邻户边界中间的
+# 转折点若未被逐个吸附，直弦会切入邻户内部形成零点几至几个平方的搭接面，
+# ST_Touches 为假 → 被判重叠，导致"沿共边画一块新地必被拦"。
+# 阈值默认 1 ㎡（约 0.0015 亩）；真实误画压盖通常远大于此。需要调整改这里。
+PARCEL_OVERLAP_TOLERANCE_SQM = 1.0
+
 
 class SurveyServiceParcelGeometryMixin:
     def validate_parcel_geometry(
@@ -347,14 +354,23 @@ class SurveyServiceParcelGeometryMixin:
                 dkmc,
                 cbfbm,
                 cbfmc,
-                ROUND(CAST(ST_Area(ST_Intersection(local_parcels.geom, input_geom.geom)) / 666.6666667 AS numeric), 4) AS overlap_area_mu
-            FROM local_parcels
-            CROSS JOIN input_geom
-            WHERE input_geom.geom IS NOT NULL
-              AND local_parcels.geom IS NOT NULL
-              AND NOT ST_IsEmpty(local_parcels.geom)
-              AND ST_Intersects(local_parcels.geom, input_geom.geom)
-              AND NOT ST_Touches(local_parcels.geom, input_geom.geom)
+                ROUND(CAST(overlap_sqm / 666.6666667 AS numeric), 4) AS overlap_area_mu
+            FROM (
+                SELECT
+                    local_parcels.dkbm,
+                    local_parcels.dkmc,
+                    local_parcels.cbfbm,
+                    local_parcels.cbfmc,
+                    ST_Area(ST_Intersection(local_parcels.geom, input_geom.geom)) AS overlap_sqm
+                FROM local_parcels
+                CROSS JOIN input_geom
+                WHERE input_geom.geom IS NOT NULL
+                  AND local_parcels.geom IS NOT NULL
+                  AND NOT ST_IsEmpty(local_parcels.geom)
+                  AND ST_Intersects(local_parcels.geom, input_geom.geom)
+                  AND NOT ST_Touches(local_parcels.geom, input_geom.geom)
+            ) candidates
+            WHERE overlap_sqm > :overlap_tolerance_sqm
             ORDER BY overlap_area_mu DESC NULLS LAST, dkbm
             LIMIT 20
             """
@@ -365,6 +381,7 @@ class SurveyServiceParcelGeometryMixin:
                 "geojson": json.dumps(geometry, ensure_ascii=False),
                 "source_srid": int(source_srid or 4326),
                 "local_parcels_json": json.dumps(candidate_parcels, ensure_ascii=False),
+                "overlap_tolerance_sqm": PARCEL_OVERLAP_TOLERANCE_SQM,
             },
         ).mappings().all()
         return [
@@ -399,6 +416,7 @@ class SurveyServiceParcelGeometryMixin:
             "tenant_code": tenant_code,
             "geojson": json.dumps(geometry, ensure_ascii=False),
             "source_srid": int(source_srid or 4326),
+            "overlap_tolerance_sqm": PARCEL_OVERLAP_TOLERANCE_SQM,
         }
         if authorized_region:
             params["scope_region_pattern"] = f"{authorized_region}%"
@@ -449,22 +467,31 @@ class SurveyServiceParcelGeometryMixin:
             )
             SELECT
                 'database' AS source,
-                dk.dkbm,
-                dk.dkmc,
-                relation.cbfbm,
-                contractor.cbfmc,
-                ROUND(CAST(ST_Area(ST_Intersection(dk.geom, input_geom.geom)) / 666.6666667 AS numeric), 4) AS overlap_area_mu
-            FROM current_dk AS dk
-            CROSS JOIN input_geom
-            LEFT JOIN current_relation AS relation ON relation.dkbm = dk.dkbm
-            LEFT JOIN current_contractor AS contractor ON contractor.cbfbm = relation.cbfbm
-            WHERE input_geom.geom IS NOT NULL
-              AND dk.geom IS NOT NULL
-              AND NOT ST_IsEmpty(dk.geom)
-              AND ST_Intersects(dk.geom, input_geom.geom)
-              AND NOT ST_Touches(dk.geom, input_geom.geom)
-              {exclude_sql}
-            ORDER BY overlap_area_mu DESC NULLS LAST, dk.dkbm
+                dkbm,
+                dkmc,
+                cbfbm,
+                cbfmc,
+                ROUND(CAST(overlap_sqm / 666.6666667 AS numeric), 4) AS overlap_area_mu
+            FROM (
+                SELECT
+                    dk.dkbm,
+                    dk.dkmc,
+                    relation.cbfbm AS cbfbm,
+                    contractor.cbfmc AS cbfmc,
+                    ST_Area(ST_Intersection(dk.geom, input_geom.geom)) AS overlap_sqm
+                FROM current_dk AS dk
+                CROSS JOIN input_geom
+                LEFT JOIN current_relation AS relation ON relation.dkbm = dk.dkbm
+                LEFT JOIN current_contractor AS contractor ON contractor.cbfbm = relation.cbfbm
+                WHERE input_geom.geom IS NOT NULL
+                  AND dk.geom IS NOT NULL
+                  AND NOT ST_IsEmpty(dk.geom)
+                  AND ST_Intersects(dk.geom, input_geom.geom)
+                  AND NOT ST_Touches(dk.geom, input_geom.geom)
+                  {exclude_sql}
+            ) candidates
+            WHERE overlap_sqm > :overlap_tolerance_sqm
+            ORDER BY overlap_area_mu DESC NULLS LAST, dkbm
             LIMIT 20
             """
         )

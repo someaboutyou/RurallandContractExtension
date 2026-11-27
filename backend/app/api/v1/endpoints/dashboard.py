@@ -15,6 +15,7 @@ def get_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("dashboard.view")),
 ):
+    """工作台汇总统计：各业务实体数量与调查进度。"""
     return {"data": dashboard_service.get_summary(db, current_user)}
 
 

@@ -11,12 +11,13 @@ import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 BG, PANEL, BORDER = '#0c1015', '#171c24', '#29313e'
 TEXT, MUTED, BLUE = '#eef2f8', '#929dad', '#3478f6'
+APP_VERSION = 'v2026.11.24-2'  # 构建版本号：打包时间变更时同步修改，用于核对 exe 是否为最新构建
 
 
 def project_root():
@@ -33,6 +34,7 @@ class App:
         self.events, self.entries = queue.Queue(), []
         self.state, self.since, self.filter = '未启动', None, '全部'
         self.busy = False
+        self.tif_running = False
         self.url = 'http://127.0.0.1:8000/login'
         root.title('系统控制中心 | Ruralland Contract Extension')
         root.geometry('1180x760')
@@ -50,7 +52,7 @@ class App:
         title = self.frame(header, BG)
         title.pack(side='left')
         self.label(title, '系统控制中心', 24, True, BG).pack(anchor='w')
-        self.label(title, 'Ruralland Contract Extension', 11, bg=BG, fg=MUTED).pack(anchor='w', pady=(5, 0))
+        self.label(title, 'Ruralland Contract Extension  ·  ' + APP_VERSION, 11, bg=BG, fg=MUTED).pack(anchor='w', pady=(5, 0))
         self.badge = self.label(header, '● 未启动', 12, bg=PANEL)
         self.badge.pack(side='right', ipadx=16, ipady=9)
         controls = self.frame(root)
@@ -65,13 +67,14 @@ class App:
         self.restart_btn = self.button(actions, '↻  重启', lambda: self.stop(True))
         self.button(actions, '打开日志目录', self.open_logs)
         self.button(actions, '清空数据', self.clear_data)
+        self.tif_btn = self.button(actions, 'TIF 金字塔转换', self.convert_tif)
         self.button(actions, '自检', self.check, side='right')
         self.address = self.label(controls, '● 未启动', 11, fg=MUTED)
         self.address.pack(anchor='w', padx=20, pady=(0, 20))
         stats = self.frame(root, BG)
         stats.pack(fill='x', padx=26, pady=18)
         self.values = []
-        for i, (name, value) in enumerate([('运行状态', '未启动'), ('已运行时长', '--:--:--'), ('服务模块', '-- / 4'), ('日志条目', '0')]):
+        for i, (name, value) in enumerate([('运行状态', '未启动'), ('已运行时长', '--:--:--'), ('服务模块', '-- / 5'), ('日志条目', '0')]):
             stats.columnconfigure(i, weight=1, uniform='stats')
             tile = self.frame(stats)
             tile.grid(row=0, column=i, sticky='nsew', padx=(0 if i == 0 else 8, 0))
@@ -178,6 +181,107 @@ class App:
         path.mkdir(parents=True, exist_ok=True)
         os.startfile(path)
 
+    # ── TIF 金字塔转换：把普通/外挂 .ovr 金字塔的影像转成「内嵌金字塔 + 压缩」的
+    # 浏览器友好版（前端叠加本地 TIF 只认内嵌金字塔）。实际转换由 bundled Python
+    # 跑 scripts/build_web_tif.py，进度经 stdout 进运行日志。
+
+    def bundled_python(self):
+        for candidate in (self.home / 'runtime/windows/python/python.exe', Path(sys.executable)):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def convert_tif(self):
+        if self.tif_running:
+            messagebox.showinfo('TIF 金字塔转换', '已有转换任务在进行，请等待完成（进度见运行日志）。')
+            return
+        python = self.bundled_python()
+        if python is None:
+            messagebox.showerror('TIF 金字塔转换', '未找到系统自带 Python（runtime\\windows\\python\\python.exe），无法转换。')
+            return
+        script = self.home / 'scripts' / 'build_web_tif.py'
+        if not script.is_file():
+            messagebox.showerror('TIF 金字塔转换', '未找到转换脚本：' + str(script))
+            return
+        src = filedialog.askopenfilename(
+            title='选择要转换的 TIF 影像',
+            initialdir=str(self.home / 'datas') if (self.home / 'datas').is_dir() else str(self.home),
+            filetypes=[('TIF 影像', '*.tif *.tiff'), ('全部文件', '*.*')])
+        if not src:
+            return
+        if messagebox.askyesno(
+                'TIF 金字塔转换',
+                '将把影像转换为「内嵌金字塔 + 无损压缩」版本：\n' + src +
+                '\n\n输出为同目录下的 *_web.tif（不改动原文件）。'
+                '\n大影像转换需要几分钟，进度见运行日志。是否继续？'):
+            self.tif_running = True
+            self.tif_btn.config(state='disabled')
+            self.out('开始 TIF 金字塔转换：' + src)
+
+            def worker():
+                try:
+                    command = [str(python), str(script), src]
+                    process = subprocess.Popen(
+                        command, cwd=self.home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        encoding='utf-8', errors='replace',
+                        env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
+                        creationflags=subprocess.CREATE_NO_WINDOW)
+                    dst_holder = []
+
+                    def reader():
+                        for line in process.stdout:
+                            text = line.rstrip('\r\n')
+                            if text.startswith('TIF_DONE'):
+                                dst_holder.append(text[len('TIF_DONE'):].strip())
+                            self.events.put(('tif_log', text))
+
+                    threading.Thread(target=reader, daemon=True).start()
+                    code = process.wait()
+                    if code == 0:
+                        self.events.put(('tif_done', dst_holder[0] if dst_holder else None))
+                    else:
+                        self.events.put(('tif_failed', code))
+                except Exception as exc:  # noqa: BLE001
+                    self.events.put(('tif_failed', str(exc)))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+    def finish_tif(self, ok, detail):
+        """转换收尾（poll 主线程调用）：恢复按钮 + 结果提示 + 可选发布到服务器影像库。"""
+        self.tif_running = False
+        self.tif_btn.config(state='normal')
+        if not ok:
+            self.out('错误：TIF 金字塔转换失败（' + str(detail) + '），详情见运行日志。')
+            messagebox.showerror('TIF 金字塔转换', '转换失败，请查看运行日志中的错误信息。')
+            return
+        self.out('TIF 金字塔转换完成：' + (detail or '输出路径见运行日志'))
+        publish = messagebox.askyesno(
+            'TIF 金字塔转换',
+            '转换完成：\n' + (detail or '')
+            + '\n\n是否发布到服务器影像库？发布后所有用户在系统里「叠加TIF → 服务器影像」'
+              '可直接选择（按需分块加载，无需每台电脑拷贝）。')
+        if not publish:
+            return
+        if not detail or not Path(detail).is_file():
+            messagebox.showerror('发布影像', '转换产物不存在，无法发布：' + str(detail))
+            return
+        target_dir = self.home / 'backend' / 'storage' / 'tif_imagery'
+        dest = target_dir / Path(detail).name
+        if dest.exists() and not messagebox.askyesno('发布影像', '服务器影像库已有同名文件，覆盖？\n' + str(dest)):
+            return
+        self.out('开始发布影像到服务器：' + str(dest))
+        self.tif_btn.config(state='disabled', text='发布中...')
+
+        def worker():
+            try:
+                target_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(detail, dest)
+                self.events.put(('tif_published', str(dest)))
+            except OSError as exc:
+                self.events.put(('tif_publish_failed', str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def system_url(self):
         """系统访问地址：优先用当前机器 IP，取不到时退回本机回环地址。"""
         try:
@@ -189,7 +293,7 @@ class App:
     def active_services(self):
         """返回仍在监听的服务名，用于阻止「未启动」状态误删正在使用的数据。"""
         active = []
-        for name, port in [('PostgreSQL', 15432), ('Redis', 16379), ('GeoServer', 8080), ('后端', 8000)]:
+        for name, port in [('PostgreSQL', 15432), ('Redis', 16379), ('GeoServer', 8080), ('后端', 8000), ('AI助手', 8010)]:
             try:
                 with socket.create_connection(('127.0.0.1', port), timeout=0.5):
                     active.append(f'{name}({port})')
@@ -295,7 +399,7 @@ class App:
     def check(self):
         def worker():
             count = 0
-            for name, port in [('PostgreSQL', 15432), ('Redis', 16379), ('GeoServer', 8080), ('后端', 8000)]:
+            for name, port in [('PostgreSQL', 15432), ('Redis', 16379), ('GeoServer', 8080), ('后端', 8000), ('AI助手', 8010)]:
                 try:
                     with socket.create_connection(('127.0.0.1', port), timeout=1):
                         count += 1
@@ -451,8 +555,15 @@ class App:
                 path = self.home / 'scripts' / script
                 command = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & '" + str(path).replace("'", "''") + "'" + (" -NonInteractive" if starting else "")
                 process = subprocess.Popen(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], cwd=self.home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
-                for line in process.stdout:
-                    self.events.put(('log', line))
+                # stdout 读取放独立守护线程：start-all.ps1 用 Start-Process -NoNewWindow
+                # 派生的长驻子进程（AI orchestrator 等）会以继承方式拿到本进程管道的写端
+                # 句柄，即使脚本进程正常退出 EOF 也永远不来。若在主线程逐行读到 EOF，
+                # worker 会永久卡住，「启动中」永不翻转为「运行中」（2026-11-24 实锤，
+                # 与 pg_ctl start | tail 挂死同根：长驻子进程继承管道写句柄）。
+                def reader():
+                    for line in process.stdout:
+                        self.events.put(('log', line))
+                threading.Thread(target=reader, daemon=True).start()
                 if process.wait() != 0:
                     raise RuntimeError('脚本执行失败，请查看日志')
                 if starting:
@@ -479,8 +590,23 @@ class App:
                 break
             if event == 'log':
                 self.out(value)
+            elif event == 'tif_log':
+                self.out(value)
+            elif event == 'tif_done':
+                self.finish_tif(True, value)
+            elif event == 'tif_failed':
+                self.finish_tif(False, value)
+            elif event == 'tif_published':
+                self.tif_btn.config(state='normal', text='TIF 金字塔转换')
+                self.out('影像已发布到服务器影像库：' + value)
+                messagebox.showinfo('发布影像',
+                                    '发布完成。用户在系统里「叠加TIF → 服务器影像」点「刷新」即可看到并加载。')
+            elif event == 'tif_publish_failed':
+                self.tif_btn.config(state='normal', text='TIF 金字塔转换')
+                self.out('错误：影像发布失败：' + str(value))
+                messagebox.showerror('发布影像', '发布失败：' + str(value))
             elif event == 'modules':
-                self.values[2].config(text=f'{value} / 4')
+                self.values[2].config(text=f'{value} / 5')
             elif event == 'cleared':
                 removed, errors, reconfigure = value
                 self.busy = False
@@ -525,7 +651,7 @@ class App:
                     self.since = None
                     self.set_state('未启动')
                     self.address.config(text='● 已停止')
-                    self.values[2].config(text='0 / 4')
+                    self.values[2].config(text='0 / 5')
                     if value:
                         self.start()
                 elif event == 'failed':

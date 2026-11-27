@@ -627,6 +627,13 @@ class SurveyJzdResult(TenantScopedMixin, TimestampMixin, Base):
     jblx: Mapped[str | None] = mapped_column(String(2), nullable=True)
     #: 备注，打印在《界址点坐标成果表》的「备注」列
     bz: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    #: NY/T 2539 表A.11：BSM 标识码（Int10）。库级序列 DEFAULT 兜底，见
+    #: ``_upgrade_boundary_nyt2539_columns``。
+    bsm: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    #: NY/T 2539 表A.11：YSDM 要素代码（Char6，见表1 要素代码）
+    ysdm: Mapped[str | None] = mapped_column(String(6), nullable=True)
+    #: NY/T 2539 表A.11：JZDLX 界址点类型（Char1，见 C.11 界址点类型代码表）
+    jzdlx: Mapped[str | None] = mapped_column(String(1), nullable=True)
     #: 首次生成该界址点的地块编码；仅用于追溯与区域归属推导，不参与判重
     source_dkbm: Mapped[str | None] = mapped_column(String(19), nullable=True, index=True)
     source_import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -659,6 +666,15 @@ class SurveyJzxResult(TenantScopedMixin, TimestampMixin, Base):
     jzxwz: Mapped[str | None] = mapped_column(String(2), nullable=True)
     #: 界址线说明
     jzxsm: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    #: NY/T 2539 表A.12：BSM 标识码（Int10）。库级序列 DEFAULT 兜底，见
+    #: ``_upgrade_boundary_nyt2539_columns``。
+    bsm: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    #: NY/T 2539 表A.12：YSDM 要素代码（Char6）
+    ysdm: Mapped[str | None] = mapped_column(String(6), nullable=True)
+    #: NY/T 2539 表A.12：JXXZ 界线性质（Char6，见 C.5 界线性质代码表）
+    jzxz: Mapped[str | None] = mapped_column(String(6), nullable=True)
+    #: NY/T 2539 表A.12：JZXH 界址线号（Char10，规范约束 O）
+    jzxh: Mapped[str | None] = mapped_column(String(10), nullable=True)
     #: 邻宗地权利人 / 邻宗地指界人（CS 版界址线属性）。
     neighbor_person: Mapped[str | None] = mapped_column(String(100), nullable=True)
     neighbor_refer: Mapped[str | None] = mapped_column(String(100), nullable=True)

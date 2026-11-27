@@ -50,8 +50,10 @@
           <div class="diff-trigger" @mouseenter="showDiffTooltip(isContractorFieldChanged('idType'), beforeValueText('idType'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
             <el-select v-model="result.idType">
               <el-option label="居民身份证" value="1" />
-              <el-option label="户口簿" value="2" />
-              <el-option label="军官证" value="3" />
+              <el-option label="军官证" value="2" />
+              <el-option label="户口簿" value="4" />
+              <el-option label="护照" value="5" />
+              <el-option label="其他" value="9" />
             </el-select>
           </div>
         </el-form-item>
@@ -245,8 +247,10 @@
           <div class="diff-trigger" @mouseenter="showDiffTooltip(isMemberFieldChanged(row, 'idType'), memberBeforeValueText(row, 'idType'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
             <el-select v-model="row.idType" size="small" :disabled="readonly || row._deleted" :class="memberChangedClass(row, 'idType')">
               <el-option label="身份证" value="1" />
-              <el-option label="户口簿" value="2" />
-              <el-option label="军官证" value="3" />
+              <el-option label="军官证" value="2" />
+              <el-option label="户口簿" value="4" />
+              <el-option label="护照" value="5" />
+              <el-option label="其他" value="9" />
             </el-select>
           </div>
         </template>
@@ -295,7 +299,7 @@
           <div class="diff-trigger" @mouseenter="showDiffTooltip(isMemberFieldChanged(row, 'isCoOwner'), memberBeforeValueText(row, 'isCoOwner'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
             <el-select v-model="row.isCoOwner" size="small" :disabled="readonly || row._deleted" :class="memberChangedClass(row, 'isCoOwner')">
               <el-option label="是" value="1" />
-              <el-option label="否" value="0" />
+              <el-option label="否" value="2" />
             </el-select>
           </div>
         </template>
@@ -539,9 +543,9 @@ const showChangeFields = computed(
   () => Boolean(props.result.isChanged) || (props.result.changeType || "none") !== "none",
 );
 const typeLabelMap = { "1": "农户", "2": "个人", "3": "单位" };
-const idTypeLabelMap = { "1": "居民身份证", "2": "户口簿", "3": "军官证" };
+const idTypeLabelMap = { "1": "居民身份证", "2": "军官证", "3": "机构代码证", "4": "户口簿", "5": "护照", "9": "其他" };
 const genderLabelMap = { "1": "男", "2": "女" };
-const yesNoLabelMap = { "1": "是", "0": "否" };
+const yesNoLabelMap = { "1": "是", "2": "否" };
 const dateFields = new Set(["surveyDate", "publicNoticeReviewDate"]);
 
 function normalizeInput(value) {
@@ -659,9 +663,9 @@ function addMember() {
     gender: "1",
     idType: "1",
     idNo: "",
-    relationToHead: "09",
+    relationToHead: "80",
     noteCode: "",
-    isCoOwner: "0",
+    isCoOwner: "2",
     note: "",
     memberResultStatus: "added",
     surveyStatus: "surveyed",

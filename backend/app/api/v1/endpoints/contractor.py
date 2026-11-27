@@ -158,6 +158,7 @@ def get_cadastral_survey_export_progress(
     task_id: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询地籍调查表批量导出任务进度。"""
     try:
         progress = cadastral_export_service.get_progress(task_id, current_user)
     except PermissionError as exc:
@@ -172,6 +173,7 @@ def download_cadastral_survey_export(
     task_id: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """下载地籍调查表批量导出成果包。"""
     try:
         archive = cadastral_export_service.get_archive(task_id, current_user)
     except PermissionError as exc:
@@ -264,6 +266,7 @@ def get_survey_sheet_export_progress(
     task_id: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询调查表批量导出任务进度。"""
     try:
         progress = cadastral_export_service.get_progress(task_id, current_user)
     except PermissionError as exc:
@@ -278,6 +281,7 @@ def download_survey_sheet_export(
     task_id: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """下载调查表批量导出成果包。"""
     try:
         archive = cadastral_export_service.get_archive(task_id, current_user)
     except PermissionError as exc:
@@ -320,6 +324,7 @@ def get_contractor(    contractor_code: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询单个承包方（户）详情。"""
     return {"data": contractor_service.get_contractor(db, contractor_code, current_user)}
 
 
@@ -339,6 +344,7 @@ def update_contractor(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """更新承包方（户）基本信息。"""
     return {"data": contractor_service.update_contractor(db, contractor_code, payload.model_dump(), current_user)}
 
 
@@ -348,5 +354,6 @@ def delete_contractor(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """删除承包方（数据中心口径）。"""
     contractor_service.delete_contractor(db, contractor_code, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -19,6 +19,7 @@ def get_contractor_parcels(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询某承包方的承包地块明细（数据中心口径）。"""
     return {
         "data": land_parcel_service.get_parcels_for_contractor(
             db, contractor_code, current_user

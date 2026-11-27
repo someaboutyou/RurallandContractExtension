@@ -46,6 +46,7 @@ from app.schemas.survey import (
     SurveyDeregisterRequest,
     SurveyAddParcelRequest,
     SurveyRemoveParcelRequest,
+    SurveyAttachParcelsRequest,
     SurveyRollbackSwapParcelsRequest,
     SurveyRollbackTransferParcelsRequest,
     SurveySplitParcelRequest,
@@ -115,6 +116,7 @@ def list_survey_batches(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """列出调查批次（名称、状态、进度）。"""
     return {
         "data": survey_service.list_batches(
             db,
@@ -174,6 +176,7 @@ def create_survey_batch(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """创建调查批次并初始化区域。"""
     return {"data": survey_service.create_batch(db, payload.model_dump(), current_user)}
 
 
@@ -189,6 +192,7 @@ def list_survey_tasks(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """分页查询批次内承包方调查任务列表。"""
     return {
         "data": survey_service.list_tasks(
             db,
@@ -318,6 +322,7 @@ def list_deregistered_contractors(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询批次内已注销承包方列表。"""
     return {
         "data": survey_service.list_deregistered_contractors(
             db,
@@ -338,6 +343,7 @@ def create_survey_contractor(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """在批次内新增承包方（户）。"""
     return {"data": survey_service.create_contractor(db, batch_id, payload.model_dump(), current_user)}
 
 
@@ -351,6 +357,7 @@ def list_survey_issuers(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询批次内发包方列表。"""
     return {
         "data": survey_service.list_issuers(
             db,
@@ -371,6 +378,7 @@ def create_survey_issuer(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """在批次内新增发包方。"""
     return {"data": survey_service.create_issuer(db, batch_id, payload.model_dump(), current_user)}
 
 
@@ -381,6 +389,7 @@ def merge_survey_issuers(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """合并批次内发包方。"""
     return {"data": survey_service.merge_issuers(db, batch_id, payload.model_dump(), current_user)}
 
 
@@ -472,6 +481,7 @@ def get_survey_issuer(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询批次内单个发包方详情。"""
     return {"data": survey_service.get_issuer(db, batch_id, issuer_uid, current_user)}
 
 
@@ -483,6 +493,7 @@ def update_survey_issuer(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """更新批次内发包方信息。"""
     return {"data": survey_service.update_issuer(db, batch_id, issuer_uid, payload.model_dump(), current_user)}
 
 
@@ -493,6 +504,7 @@ def delete_survey_issuer(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """删除批次内发包方。"""
     survey_service.delete_issuer(db, batch_id, issuer_uid, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -504,6 +516,7 @@ def get_survey_result(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询某户调查结果（基本信息与家庭成员等）。"""
     return {"data": survey_service.get_result(db, batch_id, contractor_uid, current_user)}
 
 
@@ -514,9 +527,27 @@ def get_survey_parcels(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询某户调查地块列表。"""
     result = survey_service.get_result(db, batch_id, contractor_uid, current_user)
     cbfbm = result.get("code", "")
     return {"data": land_parcel_service.get_survey_parcels(db, result.get("batchId") or batch_id, cbfbm, current_user)}
+
+
+@router.get("/batches/{batch_id}/results/{contractor_uid}/nearby-parcels", response_model=ApiResponse[list[dict]])
+def get_survey_nearby_parcels(
+    batch_id: int,
+    contractor_uid: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("contractors.view")),
+):
+    """本户承包地块周边（外扩 500m）的地块矢量，供前端绘制时捕捉吸附。"""
+    result = survey_service.get_result(db, batch_id, contractor_uid, current_user)
+    cbfbm = result.get("code", "")
+    return {
+        "data": land_parcel_service.get_nearby_survey_parcels(
+            db, result.get("batchId") or batch_id, cbfbm, current_user
+        )
+    }
 
 
 @router.get("/parcels/overview", response_model=ApiResponse[dict])
@@ -532,6 +563,22 @@ def get_parcels_overview(
     return {
         "data": land_parcel_service.get_parcels_overview(
             db, page, page_size, keyword, current_user, batch_id=batch_id
+        )
+    }
+
+
+@router.get("/parcels/orphans", response_model=ApiResponse[dict])
+def get_orphan_parcels(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, alias="pageSize", ge=1, le=200),
+    keyword: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("contractors.view")),
+):
+    """未挂接到任何承包户的地块（承包地块树形清单的兜底数据源）。"""
+    return {
+        "data": land_parcel_service.get_orphan_parcels(
+            db, page, page_size, keyword, current_user
         )
     }
 
@@ -855,6 +902,7 @@ def validate_survey_parcel_geometry(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """校验地块几何（自相交、闭合等）。"""
     logger.info(
         "survey.validate_geometry endpoint called batch_id=%s contractor_uid=%s geometry_type=%s local_parcel_count=%s",
         batch_id,
@@ -881,6 +929,7 @@ def preview_survey_split_parcel(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """预览地块切割结果（不落库）。"""
     return {
         "data": survey_service.preview_split_parcel(
             db,
@@ -899,6 +948,7 @@ def generate_next_survey_parcel_code(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """生成下一个可用地块编码。"""
     return {
         "data": survey_service.generate_next_parcel_code(
             db,
@@ -942,6 +992,7 @@ def get_survey_phase2_context(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """获取二阶段（合同与登记）上下文数据。"""
     return {"data": survey_service.get_phase2_context(db, batch_id, contractor_uid, current_user)}
 
 
@@ -952,6 +1003,7 @@ def refresh_survey_tags(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """刷新某户自动标签。"""
     return {"data": survey_service.refresh_auto_tags(db, batch_id, contractor_uid, current_user)}
 
 
@@ -963,6 +1015,7 @@ def create_survey_tag(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """新增某户手工标签。"""
     return {"data": survey_service.create_manual_tag(db, batch_id, contractor_uid, payload.model_dump(), current_user)}
 
 
@@ -973,6 +1026,7 @@ def disable_survey_tag(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """停用标签（可填停用原因）。"""
     return {"data": survey_service.disable_tag(db, tag_id, payload.disabledReason, current_user)}
 
 
@@ -984,6 +1038,7 @@ def create_survey_restructure(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """保存结构变更操作（互换/划转/分户/合户/注销/地块变更统一入口，先入待保存）。"""
     return {"data": survey_service.save_restructure(db, batch_id, contractor_uid, payload.model_dump(), current_user)}
 
 
@@ -994,6 +1049,7 @@ def update_survey_restructure(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """更新待保存结构变更。"""
     return {"data": survey_service.update_restructure(db, restructure_id, payload.model_dump(), current_user)}
 
 
@@ -1003,6 +1059,7 @@ def delete_survey_restructure(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """删除待保存结构变更。"""
     survey_service.delete_restructure(db, restructure_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -1015,6 +1072,7 @@ def create_survey_authorization(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """保存委托代理授权信息。"""
     return {"data": survey_service.save_authorization(db, batch_id, contractor_uid, payload.model_dump(), current_user)}
 
 
@@ -1025,6 +1083,7 @@ def update_survey_authorization(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """更新委托代理授权信息。"""
     return {"data": survey_service.update_authorization(db, authorization_id, payload.model_dump(), current_user)}
 
 
@@ -1035,6 +1094,7 @@ async def upload_survey_authorization_file(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """上传授权书文件。"""
     return {"data": await survey_service.upload_authorization_file(db, authorization_id, file, current_user)}
 
 
@@ -1044,6 +1104,7 @@ def download_survey_authorization_file(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """下载授权书文件。"""
     item = survey_service.get_authorization_file(db, authorization_id, current_user)
     return FileResponse(path=Path(item.storage_path), media_type=item.content_type or "application/octet-stream", filename=item.original_name or "authorization")
 
@@ -1054,6 +1115,7 @@ def download_survey_authorization_template(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """生成并下载授权书模板。"""
     filename, content = survey_service.build_authorization_template(db, authorization_id, current_user)
     return Response(
         content=content,
@@ -1069,6 +1131,7 @@ def revoke_survey_authorization(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """撤销委托代理授权（填原因）。"""
     return {"data": survey_service.revoke_authorization(db, authorization_id, payload.revokeReason, current_user)}
 
 
@@ -1091,6 +1154,7 @@ async def upload_survey_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """上传调查结果附件。"""
     return {"data": await survey_service.upload_attachment(db, batch_id, contractor_uid, category, description, file, current_user)}
 
 
@@ -1100,6 +1164,7 @@ def download_survey_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """下载调查结果附件。"""
     item = survey_service.get_attachment(db, attachment_id, current_user)
     return FileResponse(path=Path(item.storage_path), media_type=item.content_type or "application/octet-stream", filename=item.original_name)
 
@@ -1110,6 +1175,7 @@ def delete_survey_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """删除调查结果附件。"""
     survey_service.delete_attachment(db, attachment_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -1122,6 +1188,7 @@ def generate_request_from_survey_result(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("requests.manage")),
 ):
+    """从调查结果生成业务申请单。"""
     return {"data": survey_service.generate_request_from_result(db, batch_id, contractor_uid, payload.model_dump(), current_user)}
 
 
@@ -1135,6 +1202,7 @@ def list_survey_changes(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询批次结构变更台账（互换/划转/切割等）。"""
     return {
         "data": survey_service.list_changes(
             db,
@@ -1155,6 +1223,7 @@ def export_survey_results(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """打包导出批次调查结果 zip。"""
     filename, content = survey_service.build_results_zip(db, batch_id, current_user, region_code)
     return Response(
         content=content,
@@ -1170,6 +1239,7 @@ def export_contractor_survey_xls(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """导出批次承包方调查表 xls（同步）。"""
     from urllib.parse import quote
 
     filename, content = survey_service.export_contractors_xls(db, batch_id, current_user)
@@ -1190,6 +1260,7 @@ async def preview_contractor_survey_xls(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """预览承包方调查表 xls 导入内容（不入库）。"""
     content = await file.read()
     return {"data": survey_service.preview_contractor_xls_import(db, batch_id, current_user, content)}
 
@@ -1201,6 +1272,7 @@ async def import_contractor_survey_xls(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """导入承包方调查表 xls。"""
     content = await file.read()
     return {"data": survey_service.import_contractors_xls(db, batch_id, current_user, content)}
 
@@ -1360,6 +1432,7 @@ async def preview_parcel_import(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """预览地块导入内容（不入库）。"""
     from app.services.parcel_import_service import parcel_import_service
 
     content = await file.read()
@@ -1379,6 +1452,7 @@ async def import_parcels(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """导入地块数据。"""
     from app.services.parcel_import_service import parcel_import_service
 
     content = await file.read()
@@ -1396,6 +1470,7 @@ def start_contractor_xls_export_job(
     batch_id: int,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """启动承包方调查表导出后台任务。"""
     from app.services.survey import xls_jobs
 
     job = xls_jobs.start_export_job(batch_id, current_user.id)
@@ -1408,6 +1483,7 @@ def get_contractor_xls_export_job(
     job_id: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询承包方调查表导出任务状态。"""
     from app.services.survey import xls_jobs
 
     job = xls_jobs.get_job(job_id)
@@ -1423,6 +1499,7 @@ def download_contractor_xls_export_job(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """下载承包方调查表导出文件。"""
     from urllib.parse import quote
 
     from app.services.survey import xls_jobs
@@ -1452,6 +1529,7 @@ async def start_contractor_xls_import_job(
     file: UploadFile = File(...),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """启动承包方调查表导入后台任务。"""
     from app.services.survey import xls_jobs
 
     content = await file.read()
@@ -1465,6 +1543,7 @@ def get_contractor_xls_import_job(
     job_id: str,
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """查询承包方调查表导入任务状态。"""
     from app.services.survey import xls_jobs
 
     job = xls_jobs.get_job(job_id)
@@ -1482,6 +1561,7 @@ def list_survey_diffs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询某户调查差异（与原库对比）。"""
     return {
         "data": survey_service.list_diffs(
             db,
@@ -1502,6 +1582,7 @@ def update_survey_result(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """更新某户调查结果（基本信息/家庭成员/状态）。"""
     return {"data": survey_service.update_result(db, batch_id, contractor_uid, payload.model_dump(), current_user)}
 
 
@@ -1524,6 +1605,7 @@ def confirm_survey_result(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """确认调查结果（定案并锁定该户）。"""
     return {"data": survey_service.confirm_result(db, batch_id, contractor_uid, current_user)}
 
 
@@ -1549,6 +1631,7 @@ def skip_survey_task(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """跳过某户调查任务（填跳过原因）。"""
     return {"data": survey_service.skip_task(db, batch_id, contractor_uid, payload.skipReason, current_user)}
 
 
@@ -1786,7 +1869,7 @@ def get_survey_contract(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
-    """Get contract data and rendered HTML for a survey contractor."""
+    """获取某户承包合同数据与渲染后的合同 HTML。"""
     result = survey_service.get_result(db, batch_id, contractor_uid, current_user)
     cbfbm = result.get("code", "")
     data_batch_id = result.get("batchId") or batch_id
@@ -1825,7 +1908,7 @@ def get_registration_application(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
-    """Render the registration application HTML for the survey result."""
+    """渲染某户登记申请书 HTML。"""
     result = survey_service.get_result(db, batch_id, contractor_uid, current_user)
     cbfbm = result.get("code", "")
     data_batch_id = result.get("batchId") or batch_id
@@ -1908,7 +1991,7 @@ def get_survey_plot_sketch_map(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
-    """Render the contracted parcel sketch map for the survey result."""
+    """渲染某户承包地块示意图。"""
     result = survey_service.get_result(db, batch_id, contractor_uid, current_user)
     cbfbm = result.get("code", "")
     data_batch_id = result.get("batchId") or batch_id
@@ -2270,6 +2353,7 @@ def change_household_head(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Change household head.
+    """变更户主。"""
     return {
         "data": survey_service.change_household_head(
             db, batch_id, contractor_uid,
@@ -2287,6 +2371,7 @@ def maintain_survey_members(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Maintain household members in bulk.
+    """维护家庭成员（增删改）。"""
     return {
         "data": survey_service.maintain_members(
             db, batch_id, contractor_uid,
@@ -2308,6 +2393,7 @@ def deregister_contractor(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Cancel a contractor result while keeping the base snapshot.
+    """注销承包方（有未撤回互换/划转时被拦截）。"""
     return {
         "data": survey_service.deregister_contractor(
             db, batch_id, contractor_uid, payload.reason, current_user,
@@ -2322,6 +2408,7 @@ def rollback_deregister_contractor(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """撤回承包方注销。"""
     return {
         "data": survey_service.rollback_deregistered_contractor(
             db,
@@ -2341,8 +2428,26 @@ def add_parcel(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Add a parcel result and relation.
+    """新增地块。"""
     return {
         "data": survey_service.add_parcel(
+            db, batch_id, contractor_uid, payload.model_dump(), current_user,
+        )
+    }
+
+
+@router.post("/batches/{batch_id}/results/{contractor_uid}/attach-parcels", response_model=ApiResponse[dict])
+def attach_orphan_parcels(
+    batch_id: int,
+    contractor_uid: str,
+    payload: SurveyAttachParcelsRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("contractors.manage")),
+):
+    # 把未挂接任何承包户的地块挂到指定承包户名下（补关系行，不新增地块）。
+    """把无主地块挂到当前承包方。"""
+    return {
+        "data": survey_service.attach_orphan_parcels(
             db, batch_id, contractor_uid, payload.model_dump(), current_user,
         )
     }
@@ -2357,6 +2462,7 @@ def split_survey_parcel(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Split a parcel result.
+    """切割地块（一分为多）。"""
     return {
         "data": survey_service.split_parcel(
             db, batch_id, contractor_uid, payload.model_dump(), current_user,
@@ -2373,6 +2479,7 @@ def swap_survey_parcels(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Exchange parcel ownership between two contractors.
+    """地块互换：同村组两户交换地块归属。"""
     return {
         "data": survey_service.swap_parcels(
             db, batch_id, contractor_uid, payload.model_dump(), current_user,
@@ -2389,6 +2496,7 @@ def rollback_survey_swap_parcels(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """撤回已保存互换（已禁用即时撤回，改为加入待保存统一提交）。"""
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail="已禁用即时撤回互换，请在调查录入页面加入待保存后统一保存",
@@ -2404,6 +2512,7 @@ def transfer_survey_parcels(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Transfer parcels from this contractor to another one in the same group.
+    """地块划转：把地块划给同组另一户。"""
     return {
         "data": survey_service.transfer_parcels(
             db, batch_id, contractor_uid, payload.model_dump(), current_user,
@@ -2420,6 +2529,7 @@ def rollback_survey_transfer_parcels(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """撤回已保存划转（已禁用即时撤回，改为加入待保存统一提交）。"""
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail="已禁用即时撤回划转，请在调查录入页面加入待保存后统一保存",
@@ -2435,6 +2545,7 @@ def remove_survey_parcel(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Remove a parcel from the contractor.
+    """移除地块。"""
     return {
         "data": survey_service.remove_parcel(
             db, batch_id, contractor_uid, payload.model_dump(), current_user,
@@ -2451,6 +2562,7 @@ def split_household(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Split one contractor into a new contractor.
+    """分户：原户注销并拆出新户。"""
     return {
         "data": survey_service.split_household(
             db, batch_id, contractor_uid, payload.model_dump(), current_user,
@@ -2465,6 +2577,7 @@ def rollback_split_household(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """撤回分户。"""
     return {"data": survey_service.rollback_split_household(db, batch_id, contractor_uid, current_user)}
 
 
@@ -2477,6 +2590,7 @@ def merge_household(
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
     # Merge two or more existing contractors into a newly created contractor.
+    """合户：多户合并为一个新户。"""
     return {
         "data": survey_service.merge_household(
             db, batch_id, contractor_uid, payload.model_dump(), current_user,
@@ -2491,6 +2605,7 @@ def rollback_merge_household(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """撤回合户。"""
     return {"data": survey_service.rollback_merge_household(db, batch_id, contractor_uid, current_user)}
 
 
@@ -2500,6 +2615,7 @@ def finish_survey_batch(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.manage")),
 ):
+    """结束调查批次（收尾入库）。"""
     return {"data": survey_service.finish_batch(db, batch_id, current_user)}
 
 
@@ -2513,6 +2629,7 @@ def start_survey_quality_check(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """启动批次数据质检任务。"""
     batch = survey_service._ensure_batch(db, batch_id)
     from app.services.data_access_service import data_access_service
 
@@ -2531,6 +2648,7 @@ def get_survey_quality_check_job(
     job_id: str,
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询批次质检任务状态。"""
     from app.services.survey import quality_check
 
     job = quality_check.get_job(job_id)
@@ -2547,6 +2665,7 @@ def list_survey_quality_check_runs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询批次质检运行历史。"""
     batch = survey_service._ensure_batch(db, batch_id)
     from app.services.data_access_service import data_access_service
 
@@ -2570,6 +2689,7 @@ def list_survey_quality_check_records(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
+    """查询质检运行的问题记录明细。"""
     batch = survey_service._ensure_batch(db, batch_id)
     from app.services.data_access_service import data_access_service
 
