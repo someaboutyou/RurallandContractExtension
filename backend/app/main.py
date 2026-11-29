@@ -68,7 +68,12 @@ try:
     async def _get_geoserver_client():
         global _geoserver_client
         if _geoserver_client is None:
-            _geoserver_client = httpx.AsyncClient(timeout=httpx.Timeout(60.0))
+            # trust_env=False：GeoServer 在本机回环，绝不走系统代理环境变量
+            # （HTTP_PROXY 被设置时默认 trust_env=True 会把 127.0.0.1 请求劫持到代理上，
+            #  症状就是 /geoserver/* 全量 500，2026-11-27 现场排查）
+            _geoserver_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(60.0), trust_env=False
+            )
         return _geoserver_client
 
     _HAS_HTTPX = True
@@ -92,12 +97,24 @@ async def _proxy_geoserver_request(request: Request, path: str) -> Response:
     headers = {k: v for k, v in request.headers.items() if k.lower() != "host"}
     body = await request.body()
 
-    resp = await client.request(
-        method=request.method,
-        url=target,
-        headers=headers,
-        content=body or None,
-    )
+    try:
+        resp = await client.request(
+            method=request.method,
+            url=target,
+            headers=headers,
+            content=body or None,
+        )
+    except httpx.HTTPError as exc:
+        # 不吞异常：把真实错误带回给调用方，避免 Starlette 兜底成
+        # 无信息的纯文本 500（排查 2026-11-27 /geoserver/* 全量 500 时确认的痛点）
+        logging.getLogger(__name__).warning(
+            "GeoServer proxy %s %s failed: %r", request.method, target, exc
+        )
+        return Response(
+            content=f"GeoServer proxy failed: {exc!r}",
+            status_code=502,
+            media_type="text/plain",
+        )
 
     response_headers = {
         k: v
@@ -197,7 +214,14 @@ def create_app() -> FastAPI:
             if file_path.is_file():
                 return FileResponse(file_path)
             # 否则返回 index.html，让前端路由接管
-            return FileResponse(frontend_dist / "index.html")
+            # ⛔ index.html 必须禁缓存：它引用带 hash 的 chunk，若浏览器缓存旧
+            # index.html，前端重新构建后旧 chunk 已删除，动态 import 会报
+            # "Failed to fetch dynamically imported module"（2026-11-27 实锤）。
+            # 带 hash 的 assets 本身内容不变，可放心走启发式缓存。
+            return FileResponse(
+                frontend_dist / "index.html",
+                headers={"Cache-Control": "no-cache"},
+            )
 
     return app
 

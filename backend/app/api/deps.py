@@ -1,10 +1,11 @@
 from collections.abc import Generator
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
+from app.core import farmer_access
 from app.core.config import settings
 from app.db.session import SessionLocal, set_current_user
 from app.models.auth import TokenDep
@@ -31,6 +32,12 @@ def get_current_user(token: TokenDep, db: Session = Depends(get_db)) -> User:
     )
     try:
         payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+        # ⛔ 反向断言（2026-11-28 农户门户）：登录态只收 type=access。
+        #   农户会话令牌走独立密钥/独立请求头（app/core/farmer_access.py），
+        #   正常根本到不了这里；这条断言把「农户令牌进登录态」从
+        #   「碰巧安全（sub 非数字，int() 抛错）」变成显式拒绝，防未来重构踩雷。
+        if payload.get("type") != "access":
+            raise credentials_error
         subject = payload.get("sub")
         if subject is None:
             raise credentials_error
@@ -128,3 +135,25 @@ def require_any_permission(permission_codes: list[str] | tuple[str, ...]):
         return current_user
 
     return dependency
+
+
+def require_farmer_view_session(request: Request) -> dict:
+    """农户扫码门户的会话闸（docs/farmer_portal_design.md 第二节）。
+
+    ⛔ 只挂 /api/v1/public/farmer/* 四个端点；任何业务接口不得使用本依赖，
+    也不得把本依赖并入 get_current_user 链——两个鉴权体系必须物理隔离。
+    令牌走独立请求头 X-Farmer-Token（独立密钥派生，见 core/farmer_access.py）。
+    """
+    token = request.headers.get(farmer_access.FARMER_TOKEN_HEADER, "")
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="会话已失效，请重新拍摄身份证",
+        )
+    try:
+        return farmer_access.decode_farmer_token(token)
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="会话已失效，请重新拍摄身份证",
+        )

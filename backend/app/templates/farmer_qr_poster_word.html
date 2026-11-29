@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>农户扫码海报（Word 版）</title>
+<style>
+  /* 农户扫码宣传海报 —— Word 下载版（/survey-templates 页「下载 Word」用）。
+     与打印模板 farmer_qr_poster.html 同文案，但排版只用 html_docx 支持的
+     普通块级 + 表格（无背景色/圆角/渐变，Word 里呈现黑白简洁版）。
+     占位符 __FARMER_PORTAL_QR__（data:image/png;base64）与
+     __FARMER_PORTAL_URL__ 由后端在渲染时替换（二维码由前端 canvas 生成）。 */
+  body { font-family: "Microsoft YaHei", "SimHei", sans-serif; color: #000000; }
+  /* html_docx 只渲染 class="page" 的元素，页面尺寸/留白也从它的 width/height/padding 读 */
+  .page { width: 210mm; height: 297mm; padding: 12mm 16mm; }
+  .poster-title { margin: 8mm 0 4mm; font-size: 30pt; font-weight: 700; text-align: center; }
+  .poster-subtitle { margin: 0 0 8mm; font-size: 14pt; text-align: center; }
+  .poster-qr { width: 72mm; height: 72mm; margin: 0 auto; }
+  .poster-qr-tip { margin: 4mm 0 0; font-size: 13pt; font-weight: 700; text-align: center; }
+  .poster-steps { width: 168mm; margin: 8mm auto 0; border-collapse: collapse; }
+  .poster-steps td { border: 0.4mm solid #000000; padding: 3mm 4mm; text-align: center; vertical-align: top; width: 56mm; }
+  .step-no { font-size: 16pt; font-weight: 700; }
+  .step-title { font-size: 13pt; font-weight: 700; }
+  .step-sub { font-size: 10.5pt; }
+  .poster-list { margin: 8mm 24mm 0; }
+  .poster-item { margin: 3mm 0; font-size: 12pt; }
+  .poster-note { margin: 8mm 0 0; font-size: 10.5pt; text-align: center; }
+  .poster-org { margin: 10mm 0 0; font-size: 12pt; text-align: center; }
+</style>
+</head>
+<body>
+  <div class="page">
+  <div class="poster-title">手机扫一扫 · 家底看得清</div>
+  <div class="poster-subtitle">农村土地承包信息 · 掌上查 · 有错当场提</div>
+
+  <div class="poster-qr-wrap" style="text-align: center;">
+    <img class="poster-qr" src="__FARMER_PORTAL_QR__" alt="农户门户二维码" />
+    <div class="poster-qr-tip">微信 / 浏览器 扫一扫</div>
+    <div class="poster-qr-url" style="font-size: 10pt;">无法扫码时，浏览器输入：__FARMER_PORTAL_URL__</div>
+  </div>
+
+  <table class="poster-steps">
+    <tr>
+      <td>
+        <div class="step-no">1</div>
+        <div class="step-title">扫码进入</div>
+        <div class="step-sub">手机对准二维码</div>
+      </td>
+      <td>
+        <div class="step-no">2</div>
+        <div class="step-title">拍身份证</div>
+        <div class="step-sub">拍照自动识别身份</div>
+      </td>
+      <td>
+        <div class="step-no">3</div>
+        <div class="step-title">查本户信息</div>
+        <div class="step-sub">承包地、家人一览</div>
+      </td>
+    </tr>
+  </table>
+
+  <div class="poster-list">
+    <p class="poster-item">✓ 地块在哪、面积四至，地图上看得明明白白</p>
+    <p class="poster-item">✓ 家庭成员登记信息，逐字逐项核对</p>
+    <p class="poster-item">✓ 发现错误当场提，工作人员帮您改</p>
+    <p class="poster-item">✓ 不用注册、不用下载，拍证即查</p>
+  </div>
+
+  <p class="poster-note">信息仅限本户查看 · 拍身份证验证身份 · 查看结束自动退出</p>
+  <p class="poster-org">＿＿＿＿＿＿县（区）二轮延包工作组&nbsp;&nbsp;宣</p>
+  </div>
+</body>
+</html>

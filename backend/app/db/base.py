@@ -2,6 +2,7 @@ from app.models.base import Base
 from app.models.cbht import Cbht
 from app.models.data_import import DataImportBatch, DataImportFile, DataImportRow
 from app.models.dictionary import DictionaryItem
+from app.models.farmer_portal import FarmerCorrection, FarmerPortalLog
 from app.models.fbf import Fbf
 from app.models.issuer import Issuer
 from app.models.map_layer import MapLayer
@@ -114,4 +115,6 @@ __all__ = [
     "SurveyHouseholdTag",
     "SurveyAuthorization",
     "SurveyAttachment",
+    "FarmerCorrection",
+    "FarmerPortalLog",
 ]

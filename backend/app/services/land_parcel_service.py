@@ -256,6 +256,8 @@ class LandParcelService:
         def build_item(cbdkxx, dk_source, fbf, result_status=None, is_changed=None, change_type=None, change_reason=None):
             return {
                 "dkbm": cbdkxx.dkbm,
+                # 农户纠错定位键（farmer_corrections.target_uid 即 survey_dk_result.parcel_uid）
+                "parcelUid": getattr(dk_source, "parcel_uid", None),
                 "dkmc": dk_source.dkmc if dk_source else None,
                 "image_number": getattr(dk_source, "image_number", None) if dk_source else None,
                 "scmj": str(dk_source.scmj) if dk_source and dk_source.scmj is not None else None,

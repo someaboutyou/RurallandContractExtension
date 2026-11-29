@@ -50,8 +50,14 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
+import qrcode from "qrcode-generator";
 
-import { downloadSurveyTemplate, fetchSurveyTemplates } from "../api/surveyTemplate";
+import {
+  downloadFarmerPosterWord,
+  downloadSurveyTemplate,
+  fetchSurveyTemplates,
+} from "../api/surveyTemplate";
+import { fetchFarmerPortalUrl } from "../api/system";
 
 const loading = ref(false);
 const templates = ref([]);
@@ -83,8 +89,11 @@ async function handleDownload(item) {
   if (!item?.available || downloadingKey.value) return;
   downloadingKey.value = item.key;
   try {
-    const { data } = await downloadSurveyTemplate(item.key);
-    const url = URL.createObjectURL(data);
+    const blob =
+      item.key === "farmer-qr-poster"
+        ? await downloadPosterWord()
+        : (await downloadSurveyTemplate(item.key)).data;
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = item.filename;
@@ -92,12 +101,59 @@ async function handleDownload(item) {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    ElMessage.success(`已下载：${item.label}（空白 Word）`);
-  } catch {
-    ElMessage.error("下载模板失败");
+    ElMessage.success(`已下载：${item.label}（${item.key === "farmer-qr-poster" ? "含二维码" : "空白"} Word）`);
+  } catch (error) {
+    const detail = error?.response?.data?.detail || error?.response?.data;
+    if (typeof detail === "string") {
+      ElMessage.error(detail);
+    } else {
+      ElMessage.error("下载模板失败");
+    }
   } finally {
     downloadingKey.value = "";
   }
+}
+
+// 农户扫码海报：外网门户地址（字典 app_download）→ canvas 画 PNG 二维码 → POST 生成 Word
+async function downloadPosterWord() {
+  let portalUrl = `${window.location.origin}/p`;
+  try {
+    const { data } = await fetchFarmerPortalUrl();
+    if (data?.data?.url) portalUrl = data.data.url;
+  } catch {
+    /* 回退本机地址（后端会拦不合规二维码数据，但这个 fallback 总是合法 data-URL） */
+  }
+  return downloadFarmerPosterWord({
+    url: portalUrl,
+    qrDataUrl: buildQrPngDataUrl(portalUrl),
+  }).then(({ data }) => data);
+}
+
+function buildQrPngDataUrl(text) {
+  // qrcode-generator 只出 GIF data-URL，而 html_docx 的图片扩展名只认 png/jpeg，
+  // 所以用 canvas 按 isDark 逐模块画成 PNG（白色留白 4 模块，便于扫码）。
+  const qr = qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const count = qr.getModuleCount();
+  const scale = 8;
+  const margin = 4;
+  const size = (count + margin * 2) * scale;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = "#000000";
+  for (let row = 0; row < count; row += 1) {
+    for (let col = 0; col < count; col += 1) {
+      if (qr.isDark(row, col)) {
+        ctx.fillRect((col + margin) * scale, (row + margin) * scale, scale, scale);
+      }
+    }
+  }
+  return canvas.toDataURL("image/png");
 }
 
 onMounted(loadTemplates);

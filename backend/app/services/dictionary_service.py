@@ -11,7 +11,7 @@ from app.models.dictionary import DictionaryItem
 
 SURVEY_ORG_DICT_TYPE = "survey_org"
 SURVEY_ORG_DICT_NAME = "调查单位（机构）"
-DEFAULT_SURVEY_ORG = "江苏中天吉奥信息技术股份有限公司"
+DEFAULT_SURVEY_ORG = "坤元智图（请在字典中设置）"
 
 # 手机 App 下载地址（外网）：PC 端右上角二维码指向的下载入口。
 # 这类部署的外网下载服务器与内网后端不是一台机器，所以 IP / 端口 / 路径
@@ -126,6 +126,26 @@ class DictionaryService:
         if path:
             url += path if path.startswith("/") else f"/{path}"
         return url
+
+    def compose_site_base_url(self, db: Session) -> str | None:
+        """外网站点基址 http://{ip}[:{port}]（不带 path）。ip 未配置 → None。"""
+        parts = self.get_app_download_parts(db)
+        ip = (parts.get("ip") or "").strip()
+        if not ip:
+            return None
+        # IPv6 字面量含冒号，URL 里要加方括号，否则端口分隔符歧义
+        host = f"[{ip}]" if ":" in ip else ip
+        port = (parts.get("port") or "").strip()
+        return f"http://{host}:{port}" if port else f"http://{host}"
+
+    def compose_farmer_portal_url(self, db: Session) -> str | None:
+        """农户门户二维码地址 = 外网站点基址 + /p（不携带 APK 下载的 path）。
+
+        与右上角 App 下载二维码同源（字典 ``app_download`` 的 ip/port），
+        因为部署可能是端口映射/反代，本机地址对外不可达。
+        """
+        base = self.compose_site_base_url(db)
+        return f"{base}/p" if base else None
 
     def create_item(self, db: Session, payload: dict) -> dict:
         item = DictionaryItem(

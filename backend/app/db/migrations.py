@@ -171,6 +171,31 @@ def upgrade_schema(engine: Engine) -> None:
     _seed_survey_org_setting(engine)
     _seed_app_download_setting(engine)
     _normalize_sfgyr_yes_no_code(engine)
+    _upgrade_farmer_portal(engine)
+
+
+def _upgrade_farmer_portal(engine: Engine) -> None:
+    """农户扫码门户：变更记录关联纠错单（docs/farmer_portal_design.md 第四节）。
+
+    新表 farmer_corrections / farmer_portal_logs 由 create_all 建齐，这里只补
+    survey_change_records.farmer_correction_id —— 调查员依据农户纠错修改数据时，
+    变更档案里要有「为什么改」的入口（可回链到农户理由与证据照片）。
+    """
+    inspector = inspect(engine)
+    if not inspector.has_table("survey_change_records"):
+        return
+    columns = {c["name"] for c in inspector.get_columns("survey_change_records")}
+    if "farmer_correction_id" in columns:
+        return
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "ALTER TABLE survey_change_records ADD COLUMN farmer_correction_id INTEGER"
+        )
+        connection.exec_driver_sql(
+            "CREATE INDEX ix_survey_change_records_farmer_correction_id"
+            " ON survey_change_records (farmer_correction_id)"
+        )
+    print("  Added farmer_correction_id to survey_change_records")
 
 
 def _normalize_sfgyr_yes_no_code(engine: Engine) -> None:
@@ -2422,15 +2447,27 @@ def _seed_survey_org_setting(engine: Engine) -> None:
     """预置「调查单位（机构）」字典项（幂等）。
 
     地籍调查表封面上的调查单位原先写死在渲染代码里。改为从字典项
-    ``survey_org`` 读取后，这里补一条与旧写死值完全一致的种子数据：
-    升级后打印结果保持不变，同时运维可以在「字典管理」页自行修改，无需改代码。
+    ``survey_org`` 读取后，这里补一条默认种子数据；默认值不再写死为
+    某家公司名，而是占位提示"坤元智图（请在字典中设置）"，运维需在
+    「字典管理」页把它改成实际调查单位，改完重新打印即生效。
 
-    只在库中不存在任何 ``survey_org`` 条目时插入，绝不覆盖人工维护的值。
+    - 只在库中不存在任何 ``survey_org`` 条目时插入，绝不覆盖人工维护的值；
+    - 历史版本种过旧默认值「江苏中天吉奥信息技术股份有限公司」，
+      这里把仍是该旧默认值的条目统一刷成新默认值（幂等）；
+      人工改过的其他取值不受影响。
     """
     inspector = inspect(engine)
     if not inspector.has_table("dictionary_items"):
         return
     with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            UPDATE dictionary_items
+            SET item_name = '坤元智图（请在字典中设置）'
+            WHERE dict_type = 'survey_org'
+              AND item_name = '江苏中天吉奥信息技术股份有限公司'
+            """
+        )
         connection.exec_driver_sql(
             """
             INSERT INTO dictionary_items
@@ -2439,10 +2476,10 @@ def _seed_survey_org_setting(engine: Engine) -> None:
                 'survey_org',
                 '调查单位（机构）',
                 'default',
-                '江苏中天吉奥信息技术股份有限公司',
+                '坤元智图（请在字典中设置）',
                 0,
                 TRUE,
-                '打印模板（地籍调查表等）封面「调查单位（机构）」显示的名称，改完重新打印即生效。'
+                '打印模板（地籍调查表等）封面「调查单位（机构）」显示的名称，请在字典管理页改成实际调查单位，改完重新打印即生效。'
             WHERE NOT EXISTS (
                 SELECT 1 FROM dictionary_items WHERE dict_type = 'survey_org'
             )

@@ -112,6 +112,22 @@ const routes = [
     component: LoginView,
     meta: { requiresAuth: false },
   },
+  // 农户扫码门户（免登录）：统一二维码入口 /p，拍身份证查本户。
+  // ⛔ 页面内部不走 src/api/http.js（其 401 拦截器会硬跳 PC 登录页），
+  //    鉴权见 docs/farmer_portal_design.md 第二节。
+  {
+    path: "/p",
+    name: "farmer-portal",
+    component: () => import("../views/FarmerPortalView.vue"),
+    meta: { requiresAuth: false },
+  },
+  {
+    // 农户门户·地块位置（免登录，令牌放 sessionStorage；无令牌会重定向回 /p）
+    path: "/p/map/:parcelUid",
+    name: "farmer-parcel-map",
+    component: () => import("../views/FarmerParcelMap.vue"),
+    meta: { requiresAuth: false },
+  },
   // 移动端（/m/*，Capacitor 套壳入口）与 PC 端（/ 下 AppLayout 的 17 个页面）并存，
   // 各用各的布局；移动端路由表见 src/mobile/router.js。
   ...mobileRoutes,

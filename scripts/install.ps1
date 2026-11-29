@@ -8,6 +8,14 @@
 $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
+
+# ⛔ 安装目录必须纯 ASCII。initdb 在 GBK 控制台下传中文路径给 bootstrap 子进程时
+# 按 GBK 落盘、后端按 UTF8 解码，报 "invalid byte sequence for encoding \"UTF8\": 0xb6"
+# （0xb6 = GBK "二" 首字节），initdb 清空 pgdata 后失败。必须在安装阶段就拦下。
+if ($projectRoot -match '[^\x00-\x7F]') {
+    throw "Install path contains non-ASCII characters, PostgreSQL initdb will fail: $projectRoot`nPlease move/extract the whole system folder to an ASCII-only path, e.g. D:\RurallandContractExtension"
+}
+
 $runtimeRoot = Join-Path $projectRoot "runtime"
 $stateDir = Join-Path $runtimeRoot ".state"
 $installMarker = Join-Path $stateDir "installed.json"

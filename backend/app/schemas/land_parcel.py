@@ -3,6 +3,8 @@ from pydantic import BaseModel
 
 class LandParcelItem(BaseModel):
     dkbm: str
+    # 农户纠错定位键（farmer_corrections.target_uid = survey_dk_result.parcel_uid）
+    parcelUid: str | None = None
     dkmc: str | None = None
     image_number: str | None = None
     htmj: str | None = None

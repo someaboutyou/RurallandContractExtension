@@ -59,6 +59,7 @@
                 预览
               </el-button>
               <el-button
+                v-if="!isFarmerPoster"
                 :disabled="templateMissing"
                 :loading="downloading"
                 plain
@@ -67,6 +68,20 @@
               >
                 下载空白Word
               </el-button>
+              <el-button
+                v-if="isFarmerPoster"
+                :disabled="templateMissing"
+                :loading="printingPoster"
+                plain
+                type="warning"
+                @click="handlePrintPoster"
+              >
+                打印海报
+              </el-button>
+              <span v-if="isFarmerPoster" class="poster-url-hint">
+                二维码指向：{{ portalUrl || "…" }}
+                <template v-if="!portalUrlFromDict">（字典 app_download 未配置外网 ip，暂用本机地址，农户手机可能打不开）</template>
+              </span>
               <el-button :disabled="templateMissing" :loading="saving" type="success" @click="handleSave">
                 保存模板
               </el-button>
@@ -137,6 +152,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import qrcode from "qrcode-generator";
 
 import {
   downloadBlankTemplateWord,
@@ -145,9 +161,54 @@ import {
   previewContractTemplate,
   updateContractTemplate,
 } from "../api/contractTemplate";
+import { fetchFarmerPortalUrl } from "../api/system";
 import { useAuthStore } from "../stores/auth";
 
 const DEFAULT_KEY = "contract";
+// 农户扫码海报：二维码占位符由前端注入（后端无二维码库），空白Word 不适用
+const FARMER_POSTER_KEY = "farmer-qr-poster";
+const isFarmerPoster = computed(() => selectedKey.value === FARMER_POSTER_KEY);
+
+// 农户门户二维码地址：来自字典 app_download 的外网 ip/port（部署地址可能是映射的，
+// 本机 location.origin 对农户手机不可达）。ip 未配置时回退本机地址并提示。
+const portalUrl = ref("");
+const portalUrlFromDict = ref(false);
+
+async function refreshPortalUrl() {
+  try {
+    const { data } = await fetchFarmerPortalUrl();
+    const url = data?.data?.url || null;
+    if (url) {
+      portalUrl.value = url;
+      portalUrlFromDict.value = true;
+      return;
+    }
+  } catch {
+    /* 回退本机地址 */
+  }
+  portalUrl.value = `${window.location.origin}/p`;
+  portalUrlFromDict.value = false;
+}
+
+function buildPortalQrDataUrl() {
+  const url = portalUrl.value || `${window.location.origin}/p`;
+  const qr = qrcode(0, "M");
+  qr.addData(url);
+  qr.make();
+  return { url, dataUrl: qr.createDataURL(8, 4) };
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+function injectFarmerPosterQr(html) {
+  if (!html || !html.includes("__FARMER_PORTAL_")) return html;
+  const { url, dataUrl } = buildPortalQrDataUrl();
+  return html.split("__FARMER_PORTAL_QR__").join(dataUrl).split("__FARMER_PORTAL_URL__").join(escapeHtml(url));
+}
 
 const authStore = useAuthStore();
 const canManage = computed(() => authStore.hasAnyPermission(["contract_templates.manage"]));
@@ -217,6 +278,7 @@ const templateMeta = reactive({
 });
 
 onMounted(() => {
+  refreshPortalUrl();
   if (canManage.value) {
     loadList();
     loadTemplate();
@@ -254,14 +316,53 @@ async function loadTemplate() {
 async function handlePreview() {
   previewing.value = true;
   previewVisible.value = true;
+  if (isFarmerPoster.value) await refreshPortalUrl();
   try {
     const { data } = await previewContractTemplate(selectedKey.value, { content: editorContent.value });
-    previewHtml.value = data.data?.renderedHtml || "";
+    previewHtml.value = injectFarmerPosterQr(data.data?.renderedHtml || "");
   } catch (error) {
     previewVisible.value = false;
     ElMessage.error(error.response?.data?.detail || "模板预览失败");
   } finally {
     previewing.value = false;
+  }
+}
+
+const printingPoster = ref(false);
+
+async function handlePrintPoster() {
+  // 海报打印：预览渲染 → 注入二维码 → 新窗口加载后调起打印（A4 竖版由模板 @page 控制）
+  printingPoster.value = true;
+  await refreshPortalUrl(); // 打印前重取，字典刚改过也能用到最新外网地址
+  let win = null;
+  try {
+    const { data } = await previewContractTemplate(selectedKey.value, { content: editorContent.value });
+    const html = injectFarmerPosterQr(data.data?.renderedHtml || "");
+    win = window.open("", "_blank");
+    if (!win) {
+      ElMessage.error("浏览器拦截了打印窗口，请允许弹窗后重试");
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    let printed = false;
+    const trigger = () => {
+      if (printed || !win) return;
+      printed = true;
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        /* 用户可手动 Ctrl+P */
+      }
+    };
+    win.addEventListener("load", () => setTimeout(trigger, 400));
+    setTimeout(trigger, 1500); // 兜底：load 事件丢失时也能调起
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || "海报打印失败");
+  } finally {
+    printingPoster.value = false;
   }
 }
 
@@ -449,6 +550,12 @@ function formatSize(value) {
   display: flex;
   flex-shrink: 0;
   gap: 0;
+}
+
+.poster-url-hint {
+  margin-left: 12px;
+  font-size: 12px;
+  color: var(--muted, #8b9a8f);
 }
 
 .template-alert {

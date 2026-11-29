@@ -18,6 +18,7 @@ from app.api.v1.endpoints import (
     llm_proxy,
     map_layer,
     permission,
+    public_farmer,
     raster_publish,
     region,
     request_attachment_template,
@@ -35,6 +36,11 @@ from app.api.v1.endpoints import (
 
 api_router = APIRouter()
 api_router.include_router(app_updates.router, prefix="/app-updates", tags=["AppUpdates"])
+# ⛔ 农户门户（免登录）：鉴权口径见 docs/farmer_portal_design.md 第二节。
+#    license 中间件白名单【不放行】本前缀——授权失效则门户整体不可用。
+api_router.include_router(public_farmer.router, prefix="/public/farmer", tags=["FarmerPortal"])
+# 调查端纠错处理（登录态 + contractors 权限位）
+api_router.include_router(public_farmer.admin_router, prefix="/farmer-corrections", tags=["FarmerCorrections"])
 api_router.include_router(auth.router, prefix="/auth", tags=["Auth"])
 api_router.include_router(contract_template.router, prefix="/contract-templates", tags=["ContractTemplates"])
 api_router.include_router(contractor.router, prefix="/contractors", tags=["Contractors"])

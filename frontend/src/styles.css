@@ -4536,3 +4536,56 @@ a {
   cursor: pointer;
 }
 .gis-tif-server-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ---------------------------------------------------------------------------
+ * 农户纠错批注（ContractorDialog 顶部横幅；docs/farmer_portal_design.md）
+ * 农户在扫码门户对字段提交建议值，调查员在此就地「采用 / 不改了」。
+ * ------------------------------------------------------------------------- */
+.farmer-correction-banner {
+  border: 1px solid #efc98a;
+  background: #faeeda;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.farmer-correction-banner__head {
+  font-size: 13px;
+  font-weight: 600;
+  color: #854f0b;
+  margin-bottom: 8px;
+}
+.farmer-correction-banner__hint {
+  font-weight: 400;
+  font-size: 12px;
+  color: #a3804d;
+}
+.farmer-correction-item {
+  border-top: 1px dashed #e8d5b5;
+  padding: 8px 0;
+  font-size: 12px;
+  color: #5d5347;
+}
+.farmer-correction-item__field {
+  font-weight: 600;
+  color: #633806;
+  margin-bottom: 4px;
+}
+.farmer-correction-item__hint {
+  font-weight: 400;
+  color: #ba7517;
+  margin-left: 6px;
+}
+.farmer-correction-item__old {
+  text-decoration: line-through;
+  color: #8b9a8f;
+}
+.farmer-correction-item__values b {
+  color: #633806;
+}
+.farmer-correction-item__reason {
+  color: #7a8a7e;
+  margin: 4px 0;
+}
+.farmer-correction-item__actions {
+  margin-top: 6px;
+}

@@ -66,3 +66,18 @@ def get_app_download_url(
     """
     url = dictionary_service.compose_app_download_url(db)
     return {"data": AppDownloadRead(url=url, configured=bool(url))}
+
+
+@router.get("/farmer-portal-url", response_model=ApiResponse[AppDownloadRead])
+def get_farmer_portal_url(
+    db: Session = Depends(get_db),
+    current_user: object = Depends(get_current_user),
+):
+    """农户门户（/p）二维码地址 = 字典 ``app_download`` 的外网 ip/port 拼站点基址 + /p。
+
+    部署地址可能是映射的（端口映射/反代），本机 location.origin 对农户手机不可达，
+    所以与右上角 App 下载二维码同源取外网配置；ip 未配置时 url 为 null。
+    只要求登录——打印模板管理页本身已登录。
+    """
+    url = dictionary_service.compose_farmer_portal_url(db)
+    return {"data": AppDownloadRead(url=url, configured=bool(url))}

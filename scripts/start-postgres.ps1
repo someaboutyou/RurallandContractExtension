@@ -16,6 +16,12 @@ if ([string]::IsNullOrWhiteSpace($DbUser)) { $DbUser = "RurallandContractExtensi
 if ([string]::IsNullOrWhiteSpace($DbPassword)) { $DbPassword = "RurallandContractExtension" }
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
+
+# ⛔ 安装路径必须纯 ASCII：中文路径经 GBK 控制台传给 initdb/bootstrap 子进程后
+# 按 UTF8 解码失败（"invalid byte sequence for encoding \"UTF8\": 0xb6"）。
+if ($projectRoot -match '[^\x00-\x7F]') {
+    throw "Install path contains non-ASCII characters, PostgreSQL initdb will fail: $projectRoot`nPlease move/extract the whole system folder to an ASCII-only path, e.g. D:\RurallandContractExtension"
+}
 $runtimeRoot = Join-Path $projectRoot "runtime"
 $pgHome = Join-Path $runtimeRoot "windows\postgresql"
 $pgBin = Join-Path $pgHome "bin"

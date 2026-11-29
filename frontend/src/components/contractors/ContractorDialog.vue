@@ -1,12 +1,42 @@
 ﻿<template>
-  <el-dialog
-    v-model="dialogVisible"
-    :title="editingCode ? '编辑承包方' : '新增承包方'"
-    class="contractor-dialog"
-    width="92vw"
-    top="3vh"
-    destroy-on-close
-  >
+    <el-dialog
+      v-model="dialogVisible"
+      :title="editingCode ? '编辑承包方' : '新增承包方'"
+      class="contractor-dialog"
+      width="92vw"
+      top="3vh"
+      destroy-on-close
+    >
+    <!-- 农户纠错批注（docs/farmer_portal_design.md）：农户在扫码门户对字段提出
+         建议值，调查员在这里就地确认。「采用」把建议值填进下方表单，保存后
+         resolve 端点按当前库值自动判定采纳/未动；「不改了」必须填原因。 -->
+    <div v-if="pendingCorrections.length" class="farmer-correction-banner">
+      <div class="farmer-correction-banner__head">
+        该户有 {{ pendingCorrections.length }} 条农户纠错待处理（来自扫码门户）
+      </div>
+      <div v-for="item in pendingCorrections" :key="item.id" class="farmer-correction-item">
+        <div class="farmer-correction-item__field">
+          {{ item.fieldLabel }}
+          <span v-if="item.targetTable === 'survey_dk_result' && item.fieldKey !== '__parcel_location__'" class="farmer-correction-item__hint">
+            地块字段请在地块调查模块修改，此处仅展示
+          </span>
+        </div>
+        <div class="farmer-correction-item__values">
+          当前值：<span class="farmer-correction-item__old">{{ item.oldValue || "（空）" }}</span>
+          → 农户建议：<b>{{ suggestionText(item) }}</b>
+        </div>
+        <div v-if="item.reason" class="farmer-correction-item__reason">农户说明：{{ item.reason }}</div>
+        <div
+          v-if="item.targetTable !== 'survey_dk_result' || item.fieldKey === '__parcel_location__'"
+          class="farmer-correction-item__actions"
+        >
+          <!-- 特殊项（新增成员/户主更正）无法自动填表：调查员手工处理後标记闭环 -->
+          <el-button v-if="isSpecialCorrection(item)" size="small" type="primary" plain @click="markSpecialResolved(item)">已手工处理</el-button>
+          <el-button v-else size="small" type="primary" plain @click="adoptCorrection(item)">采用</el-button>
+          <el-button size="small" plain @click="rejectCorrection(item)">不改了</el-button>
+        </div>
+      </div>
+    </div>
     <el-tabs v-model="activeMainTab" class="compact-dialog-tabs">
       <el-tab-pane label="承包方信息" name="base">
         <el-form ref="formRef" :model="form" :rules="rules" class="compact-form" label-position="top" status-icon>
@@ -265,12 +295,14 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { Loading } from "@element-plus/icons-vue";
 
 import {
   createContractor,
   fetchContractorDetail,
+  fetchFarmerPendingCorrections,
+  resolveFarmerCorrections,
   updateContractor,
 } from "../../api/contractor";
 import { fetchContractorParcels } from "../../api/landParcel";
@@ -355,6 +387,100 @@ const createEmptyForm = () => ({
 });
 
 const form = reactive(createEmptyForm());
+
+// --- 农户纠错批注（/p 扫码门户提交，调查员就地确认） ---
+const pendingCorrections = ref([]);
+// 字段映射：纠错单存库字段名（cbfmc/cyzjhm…），表单用驼峰（name/idNo…）
+const HOUSEHOLD_FIELD_MAP = { cbfmc: "name", cbfzjhm: "idNo", lxdh: "mobile", cbfdz: "address", yzbm: "postcode" };
+const MEMBER_FIELD_MAP = { cyxm: "name", cyzjhm: "idNo", yhzgx: "relationToHead" };
+
+/** 特殊纠错项（新增成员/户主更正）：new_value 是 JSON，展示成可读文本 */
+function isSpecialCorrection(item) {
+  return typeof item.fieldKey === "string" && item.fieldKey.startsWith("__");
+}
+
+function suggestionText(item) {
+  if (!isSpecialCorrection(item)) return item.newValue;
+  if (item.fieldKey === "__parcel_location__") return "农户重绘了地块位置（新边界图形已随建议保存）";
+  try {
+    const p = JSON.parse(item.newValue);
+    const rel = p.relation ? "，与户主关系：" + p.relation : "";
+    return "姓名 " + p.name + "，证号 " + p.idNo + rel;
+  } catch {
+    return item.newValue;
+  }
+}
+
+async function markSpecialResolved(item) {
+  try {
+    await resolveFarmerCorrections({ acceptIds: [item.id], rejectItems: [] });
+    pendingCorrections.value = pendingCorrections.value.filter((c) => c.id !== item.id);
+    ElMessage.success("已标记处理完成");
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || "处理失败");
+  }
+}
+
+async function loadPendingCorrections(contractorUid) {
+  pendingCorrections.value = [];
+  if (!contractorUid) return;
+  try {
+    const { data } = await fetchFarmerPendingCorrections(contractorUid);
+    pendingCorrections.value = data.data || [];
+  } catch {
+    // 批注加载失败不阻断编辑（列表接口不可用时的降级）
+  }
+}
+
+function adoptCorrection(item) {
+  if (item.targetTable === "survey_cbf_result") {
+    const key = HOUSEHOLD_FIELD_MAP[item.fieldKey];
+    if (key) form[key] = item.newValue;
+  } else if (item.targetTable === "survey_cbf_jtcy_result") {
+    const key = MEMBER_FIELD_MAP[item.fieldKey];
+    const member = form.familyMembers.find((m) => m.memberUid === item.targetUid);
+    if (member && key) member[key] = item.newValue;
+  }
+  ElMessage.success("已填入建议值，保存后生效");
+}
+
+async function rejectCorrection(item) {
+  let note = "";
+  try {
+    const result = await ElMessageBox.prompt("请填写不改的原因（农户会看到）", "不改了", {
+      confirmButtonText: "确定",
+      cancelButtonText: "取消",
+      inputValidator: (v) => (v && v.trim() ? true : "必须填写原因"),
+    });
+    note = String(result.value || "").trim();
+  } catch {
+    return; // 用户取消
+  }
+  try {
+    await resolveFarmerCorrections({ acceptIds: [], rejectItems: [{ id: item.id, note }] });
+    pendingCorrections.value = pendingCorrections.value.filter((c) => c.id !== item.id);
+    ElMessage.success("已标记为不修改，农户端可见原因");
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || "处理失败");
+  }
+}
+
+/** 保存成功后整批提交判定：服务端按「当前值 vs 建议值/原值」逐项判定，
+ *  改了→采纳、没动→保持待处理（不会误伤只改了电话的场景）。 */
+async function settlePendingCorrections() {
+  if (!pendingCorrections.value.length) return;
+  try {
+    await resolveFarmerCorrections({
+      // ⛔ 特殊项（新增成员/户主更正）不随保存自动判定——必须调查员显式
+      // 点「已手工处理」或「不改了」，否则会带着未核实的结果闭环
+      acceptIds: pendingCorrections.value.filter((c) => !isSpecialCorrection(c)).map((c) => c.id),
+      rejectItems: [],
+    });
+    pendingCorrections.value = [];
+  } catch {
+    // 判定失败不影响保存结果；下次打开弹窗仍会看到待处理项
+  }
+}
 
 // --- Parcels tab state ---
 const parcelsTabActivated = ref(false);
@@ -655,6 +781,8 @@ async function openForEdit(code) {
     await nextTick();
     formRef.value?.clearValidate();
     dialogVisible.value = true;
+    // 农户纠错批注：uid 从详情取（detail.contractorUid 由服务端序列化）
+    loadPendingCorrections(detail.contractorUid || "");
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || "加载承包方详情失败");
   } finally {
@@ -734,6 +862,8 @@ async function handleSubmit() {
     if (props.editingCode) {
       await updateContractor(props.editingCode, payload);
       ElMessage.success("承包方已更新");
+      // 保存后整批判定纠错项：服务端按当前库值区分「采纳 / 未动保持待处理」
+      await settlePendingCorrections();
     } else {
       await createContractor(payload);
       ElMessage.success("承包方已创建");

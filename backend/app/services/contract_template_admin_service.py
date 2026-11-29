@@ -1,4 +1,5 @@
 from datetime import datetime
+from html import escape as html_escape
 from pathlib import Path
 
 from fastapi import HTTPException, status
@@ -44,6 +45,8 @@ class ContractTemplateAdminService:
                 "filename": "village_publicity.html",
                 "group": "公示签字表",
                 "note": "村组（发包方）基本情况公示表：发包方信息、调查记事、调查员与审核意见。版式取自 CS 版数据导出样张。",
+                # 公示表样例键（issuer/auditor 等）与主上下文撞名，只对本条目注入。
+                "sample_extra": _sample_publicity_context,
             },
             "village-announcement": {
                 "name": "村组公告表模板",
@@ -51,6 +54,11 @@ class ContractTemplateAdminService:
                 "group": "公示签字表",
                 "blank_filename": "村组公示公告.docx",
                 "note": "村组（发包方）第一轮公示公告：户数 / 宗地块数 / 总面积按调查成果自动统计，公告与截止日期由导出对话框传入。版式复刻甲方样张（2026-11-12 收敛到母版）。",
+                # ⛔ 公告样例的 parcels/households 是**统计数字**（594 块 / 89 户），
+                # 与主上下文的 parcels（地块 list）撞名：曾全局合并导致 contract 等
+                # 模板预览报「'int' object is not iterable」（2026-11-29 修），改为
+                # 只对本条目预览/空白 Word 注入。
+                "sample_extra": _sample_announcement_context,
             },
             "cadastral-survey": {
                 "name": "地籍调查表模板（全册）",
@@ -86,6 +94,15 @@ class ContractTemplateAdminService:
             "proxy-declaration": {"name": "户主委托书模板", "filename": "proxy_declaration.html", "group": "声明与申请"},
             "no-objection-declaration": {"name": "公示无异议声明书模板", "filename": "no_objection_declaration.html", "group": "声明与申请"},
             "survey-application": {"name": "测绘申请书模板", "filename": "survey_application.html", "group": "声明与申请"},
+            # 农户扫码海报（2026-11-29）：吸引农户扫码查看本户信息并提出纠错。
+            # 二维码指向农户门户 /p，占位符由模板管理页前端注入（后端无二维码库），
+            # 因此本条目不提供"下载空白Word"，请用预览里的"打印海报"。
+            "farmer-qr-poster": {
+                "name": "农户扫码海报模板",
+                "filename": "farmer_qr_poster.html",
+                "group": "公示宣传",
+                "note": "A4 竖版宣传海报：贴公示栏 / 走访出示。二维码自动指向当前系统访问地址的农户门户（/p），打印前请先点「预览」确认二维码可扫；须用「打印海报」按钮打印，空白Word 不适用。",
+            },
             # 登记申请书（2026-11-08）：复刻 CS 版 Template/*.dot，承包合同管理页
             # 可按批次（集体）/按户（单户）填充数据打印或导出 Word。
             "collective-registration-application": {
@@ -133,6 +150,11 @@ class ContractTemplateAdminService:
         meta = self._resolve_template_meta(template_key)
         self._validate_template(content)
         context = self._sample_context()
+        # 条目私有样例（公示表 / 公告表）：键与主上下文撞名，只按条目注入，
+        # 不进 `_sample_context` 全局合并（2026-11-29 撞名事故）。
+        sample_extra = meta.get("sample_extra")
+        if sample_extra:
+            context.update(sample_extra())
         # 调查表三兄弟共用母版：条目 flags 决定预览只出对应页（发包方/承包方/地块）。
         context.update(meta.get("flags") or {})
         try:
@@ -178,6 +200,10 @@ class ContractTemplateAdminService:
         """
         meta, path = self._resolve_print_template_path(template_key)
         context = self._blank_context()
+        # 条目私有样例（公示表 / 公告表）同样空白化后注入，保持键齐全。
+        sample_extra = meta.get("sample_extra")
+        if sample_extra:
+            context.update(_blank_value(sample_extra()))
         # 条目 flags（调查表切页）优先应用，extra_context 可再覆盖。
         context.update(meta.get("flags") or {})
         if extra_context:
@@ -194,6 +220,35 @@ class ContractTemplateAdminService:
                 detail=f"空白模板渲染失败：{exc}",
             ) from exc
         return html_docx.build_docx(rendered)
+
+    def render_farmer_poster_word(self, qr_data_url: str, portal_url: str) -> bytes:
+        """农户扫码海报 Word 版（/survey-templates 页「下载 Word」）。
+
+        - 母版 ``farmer_qr_poster_word.html``：表格式排版，html_docx 可稳定转换
+          （打印模板那版的渐变/圆角 Word 表达不了，Word 里是黑白简洁版）；
+        - 二维码后端不生成（无二维码库）：前端 canvas 画好 PNG data-URL 传进来，
+          这里只做校验 + 占位符替换 + 转 docx；
+        - ``portal_url`` 同样来自前端（字典 app_download 拼的外网门户地址）。
+        """
+        if not qr_data_url.startswith("data:image/"):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="二维码数据格式不正确",
+            )
+        if len(qr_data_url) > 2_000_000:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="二维码图片数据过大",
+            )
+        path = (self.template_dir / "farmer_qr_poster_word.html").resolve()
+        if not path.is_file():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="农户扫码海报 Word 模板缺失"
+            )
+        html = path.read_text(encoding="utf-8")
+        html = html.replace("__FARMER_PORTAL_URL__", html_escape(portal_url or ""))
+        html = html.replace("__FARMER_PORTAL_QR__", qr_data_url)
+        return html_docx.build_docx(html)
 
     def _blank_context(self) -> dict:
         """空白渲染上下文：与 `_sample_context` 同键，值全部置空。
@@ -389,10 +444,11 @@ class ContractTemplateAdminService:
             "applicant_date": "2026年11月9日",
             # ── 两张摸底表的预览样例（字段与 survey/sheet.py 的上下文同键） ──
             **_sample_sheet_context(),
-            # ── 村组公示签字表预览样例（值一律脱敏，禁止真实个人信息） ──
-            **_sample_publicity_context(),
-            # ── 村组公告表预览样例（键与 village_announcement_export_service 同源） ──
-            **_sample_announcement_context(),
+            # ⛔ 公示表 / 公告表样例**不再全局合并**：_sample_publicity_context 的
+            # auditor、_sample_announcement_context 的 parcels(=594 int)/group_name
+            # 会覆盖上面的同名主键，导致合同等模板预览报
+            # 「'int' object is not iterable」（2026-11-29 修）。
+            # 两份样例改为按条目经 registry 的 `sample_extra` 注入。
         }
 
 

@@ -8,6 +8,24 @@ export function fetchContractorDetail(code) {
   return http.get(`/contractors/${code}`);
 }
 
+// ---------------------------------------------------------------------------
+// 农户纠错（登录态；农户侧免登录接口见 /public/farmer/*，勿混用）
+// ---------------------------------------------------------------------------
+
+/** 某户待处理的纠错建议（编辑弹窗批注数据源） */
+export function fetchFarmerPendingCorrections(contractorUid) {
+  return http.get("/farmer-corrections", { params: { contractorUid } });
+}
+
+/**
+ * 调查员处理纠错。
+ * acceptIds：保存后整批提交，服务端按「当前库值 vs 建议值/原值」自动判定
+ * （改了→采纳、没动→保持待处理）；rejectItems：显式驳回，必须带原因。
+ */
+export function resolveFarmerCorrections(payload) {
+  return http.post("/farmer-corrections/resolve", payload);
+}
+
 /**
  * 批量打印地籍调查表：按筛选条件分页取承包方，服务端逐户渲染整套表。
  * 返回 `{ page, pageSize, total, contractorCount, hasMore, renderedHtml }`；

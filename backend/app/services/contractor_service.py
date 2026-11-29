@@ -183,6 +183,7 @@ class ContractorService:
         summary = self._serialize_summary(contractor)
         summary["familyMembers"] = [
             {
+                "memberUid": item.member_uid,
                 "name": item.cyxm,
                 "gender": item.cyxb,
                 "idType": item.cyzjlx,

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>农户扫码海报</title>
+<style>
+  /* 农户扫码宣传海报（A4 竖版，浏览器打印即一页）。
+     二维码占位符 __FARMER_PORTAL_QR__ / __FARMER_PORTAL_URL__ 由
+     打印模板管理页前端注入（指向当前部署的农户门户 /p），
+     纯静态母版、不含 Jinja 数据变量。 */
+  @page { size: A4 portrait; margin: 0; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { background: #e8ece9; }
+  .poster {
+    position: relative;
+    width: 210mm;
+    height: 296mm;
+    margin: 0 auto;
+    overflow: hidden;
+    font-family: "Microsoft YaHei", "PingFang SC", "SimHei", sans-serif;
+    background: linear-gradient(180deg, #eef7f1 0%, #f8fbf8 42%, #ffffff 100%);
+    color: #26302a;
+  }
+  @media print {
+    html, body { background: #ffffff; }
+    .poster { page-break-after: avoid; }
+  }
+  .poster__band {
+    padding: 16mm 12mm 12mm;
+    background: linear-gradient(135deg, #0d6a53 0%, #159a76 100%);
+    color: #ffffff;
+    text-align: center;
+  }
+  .poster__title {
+    font-size: 34pt;
+    font-weight: 700;
+    letter-spacing: 2pt;
+  }
+  .poster__subtitle {
+    margin-top: 6mm;
+    font-size: 15pt;
+    letter-spacing: 1pt;
+    opacity: 0.95;
+  }
+  .poster__qr-wrap {
+    width: 96mm;
+    margin: -2mm auto 0;
+    padding: 8mm 8mm 6mm;
+    background: #ffffff;
+    border-radius: 6mm;
+    box-shadow: 0 3mm 8mm rgba(13, 90, 70, 0.18);
+    text-align: center;
+  }
+  .poster__qr {
+    width: 78mm;
+    height: 78mm;
+    display: block;
+    margin: 0 auto;
+  }
+  .poster__qr-tip {
+    margin-top: 4mm;
+    color: #0d6a53;
+    font-size: 13pt;
+    font-weight: 700;
+  }
+  .poster__steps {
+    display: flex;
+    justify-content: center;
+    gap: 14mm;
+    margin: 10mm 12mm 0;
+    text-align: center;
+  }
+  .poster__step { width: 46mm; }
+  .poster__step-no {
+    width: 16mm;
+    height: 16mm;
+    margin: 0 auto 3mm;
+    border-radius: 50%;
+    background: #159a76;
+    color: #ffffff;
+    font-size: 15pt;
+    font-weight: 700;
+    line-height: 16mm;
+  }
+  .poster__step-title { font-size: 14pt; font-weight: 700; color: #1e3a2f; }
+  .poster__step-sub { margin-top: 1.5mm; font-size: 10pt; color: #7a8a7e; }
+  .poster__list {
+    margin: 10mm 18mm 0;
+    padding: 6mm 8mm;
+    border: 0.6mm dashed #9dc9b8;
+    border-radius: 4mm;
+    background: #f4faf6;
+  }
+  .poster__item {
+    display: flex;
+    align-items: center;
+    margin: 4mm 0;
+    font-size: 12.5pt;
+    color: #26302a;
+  }
+  .poster__tick {
+    flex: 0 0 8mm;
+    height: 8mm;
+    margin-right: 5mm;
+    border-radius: 50%;
+    background: #159a76;
+    color: #ffffff;
+    font-size: 10pt;
+    font-weight: 700;
+    text-align: center;
+    line-height: 8mm;
+  }
+  .poster__note {
+    margin: 8mm 12mm 0;
+    text-align: center;
+    font-size: 10.5pt;
+    color: #5d6b60;
+  }
+  .poster__org {
+    margin: 10mm 12mm 0;
+    text-align: center;
+    font-size: 12pt;
+    color: #43554b;
+  }
+</style>
+</head>
+<body>
+  <div class="poster">
+    <div class="poster__band">
+      <div class="poster__title">手机扫一扫 · 家底看得清</div>
+      <div class="poster__subtitle">农村土地承包信息 · 掌上查 · 有错当场提</div>
+    </div>
+
+    <div class="poster__qr-wrap">
+      <img class="poster__qr" src="__FARMER_PORTAL_QR__" alt="农户门户二维码" />
+      <div class="poster__qr-tip">微信 / 浏览器 扫一扫</div>
+    </div>
+
+    <div class="poster__steps">
+      <div class="poster__step">
+        <div class="poster__step-no">1</div>
+        <div class="poster__step-title">扫码进入</div>
+        <div class="poster__step-sub">手机对准二维码</div>
+      </div>
+      <div class="poster__step">
+        <div class="poster__step-no">2</div>
+        <div class="poster__step-title">拍身份证</div>
+        <div class="poster__step-sub">拍照自动识别身份</div>
+      </div>
+      <div class="poster__step">
+        <div class="poster__step-no">3</div>
+        <div class="poster__step-title">查本户信息</div>
+        <div class="poster__step-sub">承包地、家人一览</div>
+      </div>
+    </div>
+
+    <div class="poster__list">
+      <div class="poster__item"><span class="poster__tick">✓</span>地块在哪、面积四至，地图上看得明明白白</div>
+      <div class="poster__item"><span class="poster__tick">✓</span>家庭成员登记信息，逐字逐项核对</div>
+      <div class="poster__item"><span class="poster__tick">✓</span>发现错误当场提，工作人员帮您改</div>
+      <div class="poster__item"><span class="poster__tick">✓</span>不用注册、不用下载，拍证即查</div>
+    </div>
+
+    <div class="poster__note">信息仅限本户查看 · 拍身份证验证身份 · 查看结束自动退出</div>
+    <div class="poster__org">＿＿＿＿＿＿县（区）二轮延包工作组&nbsp;&nbsp;宣</div>
+  </div>
+</body>
+</html>

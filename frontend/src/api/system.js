@@ -18,3 +18,12 @@ export function fetchMapConfig() {
 export function fetchAppDownloadUrl() {
   return http.get("/system/app-download-url");
 }
+
+/**
+ * 农户门户（/p）二维码地址（外网）。
+ * 地址 = 字典 app_download 的 ip/port 拼站点基址 + /p（不带 APK 下载 path）。
+ * 部署地址可能是映射的，二维码不能用浏览器本机地址；ip 未配置时 url 为 null。
+ */
+export function fetchFarmerPortalUrl() {
+  return http.get("/system/farmer-portal-url");
+}

@@ -33,8 +33,9 @@
           </div>
         </el-form-item>
         <el-form-item label="承包方名称" required :class="changedClass('name')">
-          <div class="diff-trigger" @mouseenter="showDiffTooltip(isContractorFieldChanged('name'), beforeValueText('name'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
+          <div class="diff-trigger fc-anchor" @mouseenter="showDiffTooltip(isContractorFieldChanged('name'), beforeValueText('name'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
             <el-input v-model="result.name" placeholder="承包方名称" maxlength="50" />
+            <FarmerCorrectionMark :corrections="contractorCorrections('cbfmc')" @adopt="(c) => emit('fc-adopt', c)" @reject="(c) => emit('fc-reject', c)" />
           </div>
         </el-form-item>
         <el-form-item label="承包方类型" required :class="changedClass('typeCode')">
@@ -59,27 +60,31 @@
         </el-form-item>
         <el-form-item label="证件号码" required :class="changedClass('idNo')">
           <div class="diff-trigger" @mouseenter="showDiffTooltip(isContractorFieldChanged('idNo'), beforeValueText('idNo'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
-            <div class="idno-field" :class="idNoFieldClass(contractorIdNoIssue)">
+            <div class="idno-field fc-anchor" :class="idNoFieldClass(contractorIdNoIssue)">
               <el-input v-model="result.idNo" placeholder="证件号码" :maxlength="ID_NO_MAX_LENGTH" />
+              <FarmerCorrectionMark :corrections="contractorCorrections('cbfzjhm')" @adopt="(c) => emit('fc-adopt', c)" @reject="(c) => emit('fc-reject', c)" />
               <div v-if="contractorIdNoIssue" class="idno-field__tip">{{ contractorIdNoIssue.message }}</div>
             </div>
           </div>
         </el-form-item>
         <el-form-item label="联系电话" :class="changedClass('mobile')">
-          <div class="diff-trigger" @mouseenter="showDiffTooltip(isContractorFieldChanged('mobile'), beforeValueText('mobile'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
+          <div class="diff-trigger fc-anchor" @mouseenter="showDiffTooltip(isContractorFieldChanged('mobile'), beforeValueText('mobile'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
             <el-input v-model="result.mobile" placeholder="联系电话" maxlength="20" />
+            <FarmerCorrectionMark :corrections="contractorCorrections('lxdh')" @adopt="(c) => emit('fc-adopt', c)" @reject="(c) => emit('fc-reject', c)" />
           </div>
         </el-form-item>
       </div>
       <el-form-item class="form-span-3" label="承包方地址" required :class="changedClass('address')">
-        <div class="diff-trigger" @mouseenter="showDiffTooltip(isContractorFieldChanged('address'), beforeValueText('address'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
+        <div class="diff-trigger fc-anchor" @mouseenter="showDiffTooltip(isContractorFieldChanged('address'), beforeValueText('address'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
           <el-input v-model="result.address" placeholder="详细地址" maxlength="100" />
+          <FarmerCorrectionMark :corrections="contractorCorrections('cbfdz')" @adopt="(c) => emit('fc-adopt', c)" @reject="(c) => emit('fc-reject', c)" />
         </div>
       </el-form-item>
       <div class="form-grid-3 form-grid-info">
         <el-form-item label="邮政编码" required :class="changedClass('postcode')">
-          <div class="diff-trigger" @mouseenter="showDiffTooltip(isContractorFieldChanged('postcode'), beforeValueText('postcode'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
+          <div class="diff-trigger fc-anchor" @mouseenter="showDiffTooltip(isContractorFieldChanged('postcode'), beforeValueText('postcode'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
             <el-input v-model="result.postcode" placeholder="6位邮编" maxlength="6" />
+            <FarmerCorrectionMark :corrections="contractorCorrections('yzbm')" @adopt="(c) => emit('fc-adopt', c)" @reject="(c) => emit('fc-reject', c)" />
           </div>
         </el-form-item>
         <el-form-item label="村民小组" :class="changedClass('groupRegionName')">
@@ -218,11 +223,12 @@
       </el-table-column>
 
       <!-- 姓名 -->
-      <el-table-column label="姓名" min-width="100">
+      <el-table-column label="姓名" min-width="100" class-name="fc-cell-overflow">
         <template #header><span class="req-star">*</span>姓名</template>
         <template #default="{ row }">
-          <div class="diff-trigger" @mouseenter="showDiffTooltip(isMemberFieldChanged(row, 'name'), memberBeforeValueText(row, 'name'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
+          <div class="diff-trigger fc-anchor" @mouseenter="showDiffTooltip(isMemberFieldChanged(row, 'name'), memberBeforeValueText(row, 'name'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
             <el-input v-model="row.name" size="small" :disabled="readonly || row._deleted" :class="memberChangedClass(row, 'name')" />
+            <FarmerCorrectionMark :corrections="memberCorrections(row, 'cyxm')" @adopt="(c) => emit('fc-adopt', c)" @reject="(c) => emit('fc-reject', c)" />
           </div>
         </template>
       </el-table-column>
@@ -257,12 +263,13 @@
       </el-table-column>
 
       <!-- 证件号码 -->
-      <el-table-column label="证件号码" min-width="180">
+      <el-table-column label="证件号码" min-width="180" class-name="fc-cell-overflow">
         <template #header><span class="req-star">*</span>证件号码</template>
         <template #default="{ row }">
           <div class="diff-trigger" @mouseenter="showDiffTooltip(isMemberFieldChanged(row, 'idNo'), memberBeforeValueText(row, 'idNo'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
-            <div class="idno-field" :class="idNoFieldClass(memberIdNoIssue(row))">
+            <div class="idno-field fc-anchor" :class="idNoFieldClass(memberIdNoIssue(row))">
               <el-input v-model="row.idNo" size="small" :maxlength="ID_NO_MAX_LENGTH" :disabled="readonly || row._deleted" :class="memberChangedClass(row, 'idNo')" />
+              <FarmerCorrectionMark :corrections="memberCorrections(row, 'cyzjhm')" @adopt="(c) => emit('fc-adopt', c)" @reject="(c) => emit('fc-reject', c)" />
               <div v-if="memberIdNoIssue(row)" class="idno-field__tip">{{ memberIdNoIssue(row).message }}</div>
             </div>
           </div>
@@ -270,10 +277,10 @@
       </el-table-column>
 
       <!-- 与户主关系 -->
-      <el-table-column label="与户主关系" width="130">
+      <el-table-column label="与户主关系" width="130" class-name="fc-cell-overflow">
         <template #header><span class="req-star">*</span>与户主关系</template>
         <template #default="{ row }">
-          <div class="diff-trigger" @mouseenter="showDiffTooltip(isMemberFieldChanged(row, 'relationToHead'), memberBeforeValueText(row, 'relationToHead'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
+          <div class="diff-trigger fc-anchor" @mouseenter="showDiffTooltip(isMemberFieldChanged(row, 'relationToHead'), memberBeforeValueText(row, 'relationToHead'), $event)" @mousemove="moveDiffTooltip" @mouseleave="hideDiffTooltip">
             <el-select
               v-model="row.relationToHead"
               size="small"
@@ -289,6 +296,7 @@
                 :value="opt.value"
               />
             </el-select>
+            <FarmerCorrectionMark :corrections="memberCorrections(row, 'yhzgx')" @adopt="(c) => emit('fc-adopt', c)" @reject="(c) => emit('fc-reject', c)" />
           </div>
         </template>
       </el-table-column>
@@ -511,6 +519,7 @@
 import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ChangeDiffViewer from "./ChangeDiffViewer.vue";
+import FarmerCorrectionMark from "./FarmerCorrectionMark.vue";
 import { useDictionary } from "../../composables/useDictionary";
 import { evaluateIdNoIssue, ID_NO_MAX_LENGTH } from "../../utils/validators";
 import { MEMBER_EVENT_MAP, YES_NO_UNSET_OPTIONS, createEmptyMemberSheet, srEventOptions, extEventOptions } from "../../config/surveySheets";
@@ -522,9 +531,30 @@ const props = defineProps({
   result: { type: Object, required: true },
   changedFields: { type: Array, default: () => [] },
   canGenerateCode: { type: Boolean, default: false },
+  // 该户待处理的农户纠错（来自承包方调查录入弹窗），字段级角标由此驱动
+  farmerCorrections: { type: Array, default: () => [] },
 });
 
-const emit = defineEmits(["update:result", "generate-code"]);
+const emit = defineEmits(["update:result", "generate-code", "fc-adopt", "fc-reject"]);
+
+// 农户纠错字段码 → 面板字段：承包方表 survey_cbf_result / 成员表 survey_cbf_jtcy_result
+// 码值口径与 farmer_portal_service.FIELD_WHITELIST 一致。
+const pendingFarmerCorrections = computed(() =>
+  (props.farmerCorrections || []).filter((c) => c.status === "pending"),
+);
+
+function contractorCorrections(fieldKey) {
+  return pendingFarmerCorrections.value.filter(
+    (c) => c.targetTable === "survey_cbf_result" && c.fieldKey === fieldKey,
+  );
+}
+
+function memberCorrections(row, fieldKey) {
+  if (!row?.memberUid) return [];
+  return pendingFarmerCorrections.value.filter(
+    (c) => c.targetTable === "survey_cbf_jtcy_result" && c.fieldKey === fieldKey && c.targetUid === row.memberUid,
+  );
+}
 
 const { options: relationOptions } = useDictionary("nyt2539_c20_relation_to_head");
 
@@ -1033,6 +1063,18 @@ defineExpose({ getValidMembers, validateIdNos });
   display: block;
   width: 100%;
   min-width: 0;
+}
+/* 字段级农户纠错角标的定位锚点（角标绝对定位在输入框右上角） */
+.fc-anchor {
+  position: relative;
+}
+/* 成员表格单元格默认 overflow:hidden 会裁掉悬浮在输入框上沿的纠错角标，
+   只对挂角标的三列放开裁切（角标略微越入上一行行距，z-index 保证可见） */
+.member-table :deep(.fc-cell-overflow .cell) {
+  overflow: visible;
+}
+.member-table :deep(.fc-mark) {
+  z-index: 7;
 }
 .contractor-form :deep(.el-input),
 .contractor-form :deep(.el-select),

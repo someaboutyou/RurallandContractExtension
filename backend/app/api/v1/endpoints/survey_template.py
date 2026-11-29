@@ -14,6 +14,7 @@ from __future__ import annotations
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel
 
 from app.api.deps import require_permission
 from app.models.user import User
@@ -26,6 +27,9 @@ router = APIRouter()
 DOCX_MEDIA_TYPE = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 )
+
+# 农户扫码海报：二维码前端动态生成，下载走 POST /survey-templates/farmer-qr-poster
+FARMER_POSTER_KEY = "farmer-qr-poster"
 
 #: key -> 空白 Word 定义。filename 与原 .dot 的文件名口径一致（扩展名 .docx）；
 #: template_key 指向打印模板母版条目（调查表三张表的切页 flags 收在 registry 条目里）。
@@ -94,6 +98,14 @@ _BLANK_DEFINITIONS: list[dict] = [
         "filename": "测绘申请书.docx",
         "description": "承包地块测绘申请文书。",
     },
+    {
+        "key": "farmer-qr-poster",
+        "label": "农户扫码海报",
+        "category": "公示宣传",
+        "template_key": "farmer-qr-poster",
+        "filename": "农户扫码海报.docx",
+        "description": "贴在公示栏/走访出示：农户扫码免登录查本户承包信息并提纠错。下载时自动生成二维码（指向字典 app_download 配置的外网门户地址）。",
+    },
 ]
 
 
@@ -131,6 +143,12 @@ def download_blank_survey_template(
     _: User = Depends(require_permission("contractors.view")),
 ):
     """按 key 下载空白 Word 模板（HTML 母版 → 空白渲染 → .docx）。"""
+    if template_key == FARMER_POSTER_KEY:
+        # 海报的二维码是前端 canvas 动态画的（走 POST），GET 无法携带
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="农户扫码海报需在页面直接点下载（自动生成二维码）",
+        )
     item = next(
         (entry for entry in _BLANK_DEFINITIONS if entry["key"] == template_key),
         None,
@@ -148,5 +166,30 @@ def download_blank_survey_template(
         media_type=DOCX_MEDIA_TYPE,
         headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(item['filename'])}"
+        },
+    )
+
+
+class FarmerPosterDownload(BaseModel):
+    """海报 Word 下载请求体：二维码由前端生成。"""
+
+    url: str = ""
+    qrDataUrl: str
+
+
+@router.post("/farmer-qr-poster")
+def download_farmer_poster_word(
+    payload: FarmerPosterDownload,
+    _: User = Depends(require_permission("contractors.view")),
+):
+    """下载农户扫码海报 Word（二维码已由前端生成并嵌入请求）。"""
+    data = contract_template_admin_service.render_farmer_poster_word(
+        payload.qrDataUrl, payload.url
+    )
+    return Response(
+        content=data,
+        media_type=DOCX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote('农户扫码海报.docx')}"
         },
     )

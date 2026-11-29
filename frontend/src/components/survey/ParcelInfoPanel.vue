@@ -252,6 +252,7 @@
           :data="parcels"
           border
           size="small"
+          class="parcel-table"
           highlight-current-row
           v-loading="parcelsLoading"
           :row-class-name="parcelTableRowClassName"
@@ -271,7 +272,18 @@
               <el-tag v-else :type="parcelStatusType(row)" size="small">{{ parcelStatusLabel(row) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="dkbm" label="地块编码" width="140" />
+          <el-table-column prop="dkbm" label="地块编码" width="140" class-name="fc-cell-overflow">
+            <template #default="{ row }">
+              <span class="fc-anchor">{{ row.dkbm }}</span>
+              <!-- 农户重绘位置纠错角标：点击打开登记边界 vs 农户重绘对比图 -->
+              <span
+                v-if="parcelLocationCorrections(row).length"
+                class="fc-parcel-mark"
+                title="农户重绘了该地块位置，点击查看对比"
+                @click.stop="showFarmerLocation(row)"
+              >纠{{ parcelLocationCorrections(row).length > 1 ? parcelLocationCorrections(row).length : "" }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="dkmc" label="地块名称" min-width="120" />
           <el-table-column label="面积(亩)" width="100">
             <template #default="{ row }">
@@ -679,6 +691,13 @@
       @saved="handleBoundarySaved"
     />
 
+    <!-- 农户位置纠错对比（登记边界 vs 农户重绘） -->
+    <FarmerLocationDialog
+      v-model:visible="locationDialogVisible"
+      :context="locationContext"
+      @resolve="handleLocationResolve"
+    />
+
     <!-- 叠加TIF：本地文件 / 服务器影像 双入口 -->
     <el-dialog
       v-model="tifDialogVisible"
@@ -764,6 +783,7 @@ import { ElMessage } from "element-plus";
 
 import AddParcelDialog from "./AddParcelDialog.vue";
 import BoundaryMaintainDialog from "./BoundaryMaintainDialog.vue";
+import FarmerLocationDialog from "./FarmerLocationDialog.vue";
 import { useDialogMap } from "../../composables/useDialogMap";
 import { useServerTifLibrary } from "../../composables/useServerTifLibrary";
 import { tifImageryFileUrl } from "../../api/tifImagery";
@@ -816,9 +836,38 @@ const props = defineProps({
   // 正在被单独落库的地块编码（操作列「保存」按钮的 loading 用）。
   // 实际落库由父组件调接口完成 —— 本组件只管显示与派发。
   persistingDkbm: { type: String, default: "" },
+  // 该户待处理的农户纠错（来自承包方调查录入弹窗）：地块位置重绘角标由此驱动
+  farmerCorrections: { type: Array, default: () => [] },
 });
 
-const emit = defineEmits(["swap-parcels", "transfer-parcels", "add-parcel", "split-parcel", "remove-parcel", "rollback-saved-swap", "rollback-saved-transfer", "rollback-saved-split", "undo-pending-remove", "rollback-saved-remove", "persist-parcel", "boundary-saved"]);
+const emit = defineEmits(["swap-parcels", "transfer-parcels", "add-parcel", "split-parcel", "remove-parcel", "rollback-saved-swap", "rollback-saved-transfer", "rollback-saved-split", "undo-pending-remove", "rollback-saved-remove", "persist-parcel", "boundary-saved", "fc-adopt", "fc-reject"]);
+
+// --- 农户位置纠错（__parcel_location__，targetUid = survey_dk_result.parcel_uid） ---
+const pendingFarmerCorrections = computed(() =>
+  (props.farmerCorrections || []).filter((c) => c.status === "pending"),
+);
+
+function parcelLocationCorrections(row) {
+  if (!row?.parcelUid) return [];
+  return pendingFarmerCorrections.value.filter(
+    (c) => c.targetTable === "survey_dk_result" && c.fieldKey === "__parcel_location__" && c.targetUid === row.parcelUid,
+  );
+}
+
+const locationDialogVisible = ref(false);
+const locationContext = ref(null);
+
+function showFarmerLocation(row) {
+  const items = parcelLocationCorrections(row);
+  if (!items.length) return;
+  locationContext.value = { dkbm: row.dkbm, dkmc: row.dkmc, geometry: row.geometry, corrections: items };
+  locationDialogVisible.value = true;
+}
+
+function handleLocationResolve({ action, items }) {
+  emit(action === "accept" ? "fc-adopt" : "fc-reject", items);
+  locationDialogVisible.value = false;
+}
 
 const addParcelDialog = ref(null);
 const boundaryDialog = ref(null);
@@ -1539,6 +1588,32 @@ onBeforeUnmount(() => {
   overflow-x: hidden;
   overflow-y: auto;
   padding-right: 2px;
+}
+/* 农户位置纠错角标：锚点定位 + 所在单元格放开 overflow 裁切（角标悬浮在输入框上沿） */
+.parcel-list .fc-anchor {
+  position: relative;
+  display: inline-block;
+}
+.parcel-list :deep(.fc-cell-overflow .cell) {
+  overflow: visible;
+}
+.fc-parcel-mark {
+  position: absolute;
+  top: -9px;
+  right: -6px;
+  z-index: 7;
+  background: #f56c6c;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 9px;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(245, 108, 108, 0.45);
+  user-select: none;
+}
+.fc-parcel-mark:hover {
+  background: #f78989;
 }
 .parcel-detail { flex-shrink: 0; max-height: 36vh; overflow-y: auto; border-radius: 4px; padding: 10px 12px; border: 1px solid #ebeef5; }
 .parcel-detail.is-removed { background: #f4f4f5; }

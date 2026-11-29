@@ -13,6 +13,37 @@
       </span>
       <span v-if="dataReadOnly" class="toolbar-lock-hint">（{{ readOnlyHint }}）</span>
     </div>
+    <!-- 农户纠错批注（只列字段级角标覆盖不了的项：地块位置重绘/特殊项/成员行不在表内）。
+         普通字段纠错已在承包方表单与成员表格的对应输入框右上角用「纠」角标标注（FarmerCorrectionMark）。 -->
+    <div v-if="!isCreatingContractorResult && bannerCorrections.length" class="farmer-correction-banner">
+      <div class="farmer-correction-banner__head">
+        该户有 {{ pendingCorrections.length }} 条农户纠错待处理（来自扫码门户）
+        <span v-if="bannerCorrections.length < pendingCorrections.length" class="farmer-correction-banner__hint">
+          —— 字段级纠错已标注在承包方信息 / 成员表格对应输入框右上角（红色「纠」角标），点击角标可采纳或拒绝
+        </span>
+      </div>
+      <div v-for="item in bannerCorrections" :key="item.id" class="farmer-correction-item">
+        <div class="farmer-correction-item__field">
+          {{ item.fieldLabel }}
+          <span v-if="item.targetTable === 'survey_dk_result' && item.fieldKey !== '__parcel_location__'" class="farmer-correction-item__hint">
+            地块字段请在地块调查面板修改，此处仅展示
+          </span>
+        </div>
+        <div class="farmer-correction-item__values">
+          当前值：<span class="farmer-correction-item__old">{{ item.oldValue || "（空）" }}</span>
+          → 农户建议：<b>{{ suggestionText(item) }}</b>
+        </div>
+        <div v-if="item.reason" class="farmer-correction-item__reason">农户说明：{{ item.reason }}</div>
+        <div
+          v-if="item.targetTable !== 'survey_dk_result' || item.fieldKey === '__parcel_location__'"
+          class="farmer-correction-item__actions"
+        >
+          <el-button v-if="isSpecialCorrection(item)" size="small" type="primary" plain @click="markSpecialResolved(item)">已手工处理</el-button>
+          <el-button v-else size="small" type="primary" plain @click="adoptCorrection(item)">采用</el-button>
+          <el-button size="small" plain @click="rejectCorrection(item)">不改了</el-button>
+        </div>
+      </div>
+    </div>
     <el-alert v-if="pendingOperations.length" type="warning" :closable="false" show-icon class="pending-operation-alert" :title="`当前有 ${pendingOperations.length} 项操作尚未保存，请点击保存调查结果统一提交。`" />
     <div v-if="pendingOperations.length" class="pending-operation-list">
       <div v-for="(operation, index) in pendingOperations" :key="`${operation.type}-${index}`" class="pending-operation-item">
@@ -37,11 +68,11 @@
 
     <div class="survey-panel-body">
       <section v-show="activePanel === 'contractor'" class="survey-panel-section">
-        <ContractorMemberPanel ref="contractorMemberPanel" :batch-id="activeBatch?.id" :contractor-uid="resultForm.contractorUid" :result="resultForm" :changed-fields="computedChangedFields" :readonly="dataReadOnly" :can-generate-code="!dataReadOnly && resultForm.resultStatus === 'added'" @generate-code="generateResultContractorCode" />
+        <ContractorMemberPanel ref="contractorMemberPanel" :batch-id="activeBatch?.id" :contractor-uid="resultForm.contractorUid" :result="resultForm" :changed-fields="computedChangedFields" :readonly="dataReadOnly" :can-generate-code="!dataReadOnly && resultForm.resultStatus === 'added'" :farmer-corrections="pendingCorrections" @fc-adopt="adoptCorrection" @fc-reject="rejectCorrection" @generate-code="generateResultContractorCode" />
       </section>
 
       <section v-show="activePanel === 'parcels'" class="survey-panel-section">
-        <ParcelInfoPanel v-if="isPanelMounted('parcels')" :batch-id="activeBatch?.id" :contractor-uid="resultForm.contractorUid" :parcels="parcelsForPanel" :highlight-dkbm="focusParcelDkbm" :persisted-dkbms="persistedParcelDkbms" :parcels-loading="parcelsLoading" :can-manage="canManage && canWrite" :is-result-locked="dataReadOnly" :saved-swap-records="savedSwapRecords" :saved-transfer-records="savedTransferRecords" :saved-split-records="savedSplitRecords" :saved-remove-records="savedRemoveRecords" :can-rollback-saved-parcel-change="canRollbackSavedParcelChange" :rollback-change-loading-id="rollbackingSavedChangeId" :persisting-dkbm="persistingParcelDkbm" @swap-parcels="handleOpSwapParcels" @transfer-parcels="handleOpTransferParcels" @add-parcel="handlePendingOperation" @split-parcel="handlePendingOperation" @remove-parcel="handleOpRemoveParcel" @rollback-saved-swap="handleRollbackSavedSwap" @rollback-saved-transfer="handleRollbackSavedTransfer" @rollback-saved-split="handleRollbackSavedSplit" @rollback-saved-remove="handleRollbackSavedRemove" @undo-pending-remove="handleUndoPendingRemoveFromPanel" @persist-parcel="handlePersistPendingParcel" />
+        <ParcelInfoPanel v-if="isPanelMounted('parcels')" :batch-id="activeBatch?.id" :contractor-uid="resultForm.contractorUid" :parcels="parcelsForPanel" :highlight-dkbm="focusParcelDkbm" :persisted-dkbms="persistedParcelDkbms" :parcels-loading="parcelsLoading" :can-manage="canManage && canWrite" :is-result-locked="dataReadOnly" :saved-swap-records="savedSwapRecords" :saved-transfer-records="savedTransferRecords" :saved-split-records="savedSplitRecords" :saved-remove-records="savedRemoveRecords" :can-rollback-saved-parcel-change="canRollbackSavedParcelChange" :rollback-change-loading-id="rollbackingSavedChangeId" :persisting-dkbm="persistingParcelDkbm" :farmer-corrections="pendingCorrections" @swap-parcels="handleOpSwapParcels" @transfer-parcels="handleOpTransferParcels" @add-parcel="handlePendingOperation" @split-parcel="handlePendingOperation" @remove-parcel="handleOpRemoveParcel" @rollback-saved-swap="handleRollbackSavedSwap" @rollback-saved-transfer="handleRollbackSavedTransfer" @rollback-saved-split="handleRollbackSavedSplit" @rollback-saved-remove="handleRollbackSavedRemove" @undo-pending-remove="handleUndoPendingRemoveFromPanel" @persist-parcel="handlePersistPendingParcel" @fc-adopt="(items) => resolveFarmerLocationItems(items, 'accept')" @fc-reject="(items) => resolveFarmerLocationItems(items, 'reject')" />
       </section>
 
       <section v-show="activePanel === 'plotSketchMap'" class="survey-panel-section">
@@ -162,8 +193,10 @@ import {
 import { collectContractorCodes, fetchAllBatchTasks } from "../../../utils/surveyCandidates";
 import { FALLBACK_SURVEY_ATTACHMENT_CATEGORIES, surveyAttachmentCategoryLabel } from "../../../config/surveyAttachmentCategories";
 import { CONFIRMABLE_SURVEY_STATUSES } from "../../../config/surveyStatus";
+import { fetchFarmerPendingCorrections, resolveFarmerCorrections } from "../../../api/contractor";
+import { useDictionary } from "../../../composables/useDictionary";
 import { useAuthStore } from "../../../stores/auth";
-import { applySurveyActorDefaults } from "../../../utils/surveyActorDefaults";
+import { applySurveyActorDefaults, applyPublicNoticeBlankDefaults } from "../../../utils/surveyActorDefaults";
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -282,6 +315,154 @@ const authorizationFileInput = ref(null);
 const authorizationUploadTarget = ref(null);
 
 const resultForm = reactive(createEmptyResult());
+
+// --- 农户纠错批注（/p 扫码门户提交，调查员就地确认） ---
+// 字段级纠错走 ContractorMemberPanel 的「纠」角标；这里只驱动横幅（特殊项/地块/孤儿成员纠错）。
+const pendingCorrections = ref([]);
+// 关系码表：农户门户提交的 yhzgx 是字典名称，采纳时需翻译回码值（表单存码）
+const { options: relationDictOptions } = useDictionary("nyt2539_c20_relation_to_head");
+const HOUSEHOLD_FIELD_MAP = { cbfmc: "name", cbfzjhm: "idNo", lxdh: "mobile", cbfdz: "address", yzbm: "postcode" };
+const MEMBER_FIELD_MAP = { cyxm: "name", cyzjhm: "idNo", yhzgx: "relationToHead" };
+
+/** 横幅只展示字段级角标盖不住的项：特殊项、地块、目标成员行不在表内的纠错。 */
+const bannerCorrections = computed(() =>
+  pendingCorrections.value.filter((c) => {
+    if (isSpecialCorrection(c) || c.targetTable === "survey_dk_result") return true;
+    if (c.targetTable === "survey_cbf_result") return false;
+    if (c.targetTable === "survey_cbf_jtcy_result") {
+      return !(resultForm.familyMembers || []).some((m) => m.memberUid === c.targetUid);
+    }
+    return true;
+  }),
+);
+
+function isSpecialCorrection(item) {
+  return typeof item.fieldKey === "string" && item.fieldKey.startsWith("__");
+}
+
+function suggestionText(item) {
+  if (!isSpecialCorrection(item)) return item.newValue;
+  if (item.fieldKey === "__parcel_location__") return "农户重绘了地块位置（新边界图形已随建议保存）";
+  try {
+    const p = JSON.parse(item.newValue);
+    const rel = p.relation ? "，与户主关系：" + p.relation : "";
+    return "姓名 " + p.name + "，证号 " + p.idNo + rel;
+  } catch {
+    return item.newValue;
+  }
+}
+
+async function markSpecialResolved(item) {
+  try {
+    await resolveFarmerCorrections({ acceptIds: [item.id], rejectItems: [] });
+    pendingCorrections.value = pendingCorrections.value.filter((c) => c.id !== item.id);
+    ElMessage.success("已标记处理完成");
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || "处理失败");
+  }
+}
+
+async function loadPendingCorrections(contractorUid) {
+  pendingCorrections.value = [];
+  if (!contractorUid) return;
+  try {
+    const { data } = await fetchFarmerPendingCorrections(contractorUid);
+    pendingCorrections.value = data.data || [];
+  } catch {
+    // 批注加载失败不阻断编辑（列表接口不可用时的降级）
+  }
+}
+
+function adoptCorrection(item) {
+  if (item.targetTable === "survey_cbf_result") {
+    const key = HOUSEHOLD_FIELD_MAP[item.fieldKey];
+    if (key) resultForm[key] = item.newValue;
+  } else if (item.targetTable === "survey_cbf_jtcy_result") {
+    const key = MEMBER_FIELD_MAP[item.fieldKey];
+    const member = (resultForm.familyMembers || []).find((m) => m.memberUid === item.targetUid);
+    if (member && key) {
+      // 农户门户提交的关系是字典名称（如「本人」），表单存的是码（如 01），采纳时翻译回码值
+      let value = item.newValue;
+      if (item.fieldKey === "yhzgx") {
+        value = relationDictOptions.value.find((o) => o.label === item.newValue)?.value ?? item.newValue;
+      }
+      member[key] = value;
+    }
+  }
+  ElMessage.success("已填入建议值，保存后生效");
+}
+
+async function rejectCorrection(item) {
+  let note = "";
+  try {
+    const result = await ElMessageBox.prompt("请填写不改的原因（农户会看到）", "不改了", {
+      confirmButtonText: "确定",
+      cancelButtonText: "取消",
+      inputValidator: (v) => (v && v.trim() ? true : "必须填写原因"),
+    });
+    note = String(result.value || "").trim();
+  } catch {
+    return; // 用户取消
+  }
+  try {
+    await resolveFarmerCorrections({ acceptIds: [], rejectItems: [{ id: item.id, note }] });
+    pendingCorrections.value = pendingCorrections.value.filter((c) => c.id !== item.id);
+    ElMessage.success("已标记为不修改，农户端可见原因");
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || "处理失败");
+  }
+}
+
+/** 地块位置重绘（parcelUid 定位）批量闭环：accept=已手工处理 / reject=不改了（原因对所有选中条目生效） */
+async function resolveFarmerLocationItems(items, action) {
+  const list = (items || []).filter(Boolean);
+  if (!list.length) return;
+  if (action === "accept") {
+    try {
+      await resolveFarmerCorrections({ acceptIds: list.map((c) => c.id), rejectItems: [] });
+      const ids = new Set(list.map((c) => c.id));
+      pendingCorrections.value = pendingCorrections.value.filter((c) => !ids.has(c.id));
+      ElMessage.success("已标记处理完成");
+    } catch (error) {
+      ElMessage.error(error.response?.data?.detail || "处理失败");
+    }
+    return;
+  }
+  let note = "";
+  try {
+    const result = await ElMessageBox.prompt("请填写不改的原因（农户会看到）", "不改了", {
+      confirmButtonText: "确定",
+      cancelButtonText: "取消",
+      inputValidator: (v) => (v && v.trim() ? true : "必须填写原因"),
+    });
+    note = String(result.value || "").trim();
+  } catch {
+    return; // 用户取消
+  }
+  try {
+    await resolveFarmerCorrections({ acceptIds: [], rejectItems: list.map((c) => ({ id: c.id, note })) });
+    const ids = new Set(list.map((c) => c.id));
+    pendingCorrections.value = pendingCorrections.value.filter((c) => !ids.has(c.id));
+    ElMessage.success("已标记为不修改，农户端可见原因");
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || "处理失败");
+  }
+}
+
+/** 保存成功后整批提交判定：服务端按「当前值 vs 建议值/原值」逐项判定。
+ *  ⛔ 特殊项（新增成员/户主更正/位置重绘）不随保存自动判定，必须调查员显式闭环。 */
+async function settlePendingCorrections() {
+  if (!pendingCorrections.value.length) return;
+  try {
+    await resolveFarmerCorrections({
+      acceptIds: pendingCorrections.value.filter((c) => !isSpecialCorrection(c)).map((c) => c.id),
+      rejectItems: [],
+    });
+    pendingCorrections.value = [];
+  } catch {
+    // 判定失败不影响保存结果
+  }
+}
 
 // ---- Computed ----
 const isResultLocked = computed(() => props.activeBatch?.status === "finished" || (!isCreatingContractorResult.value && (resultForm.surveyStatus === "confirmed" || resultForm.isLocked)));
@@ -456,15 +637,24 @@ function hasSavedTransferOperation() { return savedTransferChanges.value.some((i
 
 // ---- 「本次调查」的默认调查员 / 调查日期 ----
 // 调查员 / 调查日期默认取「本次」：口径在 utils/surveyActorDefaults.js（发包方侧共用同一份）。
-// 这里只管把本组件的入参喂给它：快照取 baseContractor，只读判定取 dataReadOnly。
+// 公示审核信息四字段默认清空（同文件 applyPublicNoticeBlankDefaults）：公示是调查之后的阶段，
+// 打开录入弹窗不应带着导入 / 上一批次的历史公示痕迹。
+// 这里只管把本组件的入参喂给它们：快照取 baseContractor，只读判定取 dataReadOnly。
 function applyCurrentSurveyDefaults() {
   const task = activeTask.value;
+  const alreadySurveyed = Boolean(task?.taskStatus && task.taskStatus !== "not_started");
   applySurveyActorDefaults(resultForm, {
     base: resultForm.baseContractor,
     readonly: dataReadOnly.value,
     displayName: authStore.displayName,
     // 已有调查成果的户（导入/保存过）保留库里的调查员与日期，不再改写成当前用户/今天。
-    alreadySurveyed: Boolean(task?.taskStatus && task.taskStatus !== "not_started"),
+    alreadySurveyed,
+  });
+  // 公示审核信息（记事/记事人/审核日期/审核人）：未保存过调查的户默认清空；
+  // 已调查过的户保留库内成果，避免下一次保存把已录入的公示审核信息抹掉。
+  applyPublicNoticeBlankDefaults(resultForm, {
+    readonly: dataReadOnly.value,
+    alreadySurveyed,
   });
 }
 
@@ -1126,6 +1316,7 @@ async function handleSaveResult() {
       };
     }
     emit("saved");
+    await settlePendingCorrections(); // 保存成功后整批判定（特殊项保留待显式闭环）
     // 重新拉取库内最新结果（任务状态、变化标记、地块等），保持当前弹窗打开。
     await reloadSurveyResult();
     if (mergeOperation) await offerOpenCreatedContractor(mergeOperation, createdContractors);
@@ -1225,6 +1416,7 @@ async function openForResult(batch, row, options = {}) {
   pendingOperations.value = []; savedSwapChanges.value = []; savedTransferChanges.value = []; savedSplitChanges.value = []; savedRemoveChanges.value = []; savedParcelChangeLoading.value = false; rollbackingSavedChangeId.value = null;
   const { data } = await fetchSurveyResult(row.batchId, row.contractorUid);
   Object.assign(resultForm, createEmptyResult(), data.data, { familyMembers: (data.data.familyMembers || []).map((item) => ({ ...item })) });
+  loadPendingCorrections(row.contractorUid); // 农户纠错批注（失败降级不阻断）
   // 调查员 / 调查日期取「本次」的默认值（当前登录用户 + 当天），不再沿用库里的历史痕迹。
   applyCurrentSurveyDefaults();
   const initialPanel = options.panel || "contractor";
@@ -1249,6 +1441,7 @@ function close() {
   emit("update:modelValue", false); isCreatingContractorResult.value = false;
   focusParcelDkbm.value = "";
   previewAttachmentVisible.value = false; previewAttachment.value = null; attachmentPreviewIndex.value = -1;
+  pendingCorrections.value = [];
   pendingOperations.value = []; savedSwapChanges.value = []; savedTransferChanges.value = []; savedSplitChanges.value = []; savedRemoveChanges.value = []; savedParcelChangeLoading.value = false; rollbackingSavedChangeId.value = null;
 }
 

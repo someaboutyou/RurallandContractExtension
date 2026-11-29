@@ -340,6 +340,33 @@ Invoke-SqlFileIfExists `
     -TargetUser $effectiveDbUser `
     -TargetPassword $effectiveDbPassword
 
+# ── JWT 密钥兜底（安全审计 H1 同款检查）──
+# installed.json 存在但 backend\.env 缺 JWT_SECRET_KEY（或仍为公开默认值）时，
+# 后端 config.py 会 fail-fast 拒绝启动。这里缺则补一个随机密钥，不再依赖 install.ps1。
+$jwtEnvFile = Join-Path $backendPath ".env"
+$jwtSentinel = "replace-this-in-production"
+$jwtExisting = Select-String -Path $jwtEnvFile -Pattern '^\s*JWT_SECRET_KEY\s*=\s*(.+?)\s*$' -ErrorAction SilentlyContinue | Select-Object -First 1
+$jwtNeedGenerate = $true
+if ($jwtExisting -and $jwtExisting.Matches[0].Groups[1].Value -and $jwtExisting.Matches[0].Groups[1].Value -ne $jwtSentinel) {
+    $jwtNeedGenerate = $false
+}
+if ($jwtNeedGenerate) {
+    $jwtBytes = New-Object byte[] 48
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($jwtBytes) } finally { $rng.Dispose() }
+    $jwtSecret = [Convert]::ToBase64String($jwtBytes)
+    $jwtLines = [System.Collections.Generic.List[string]]([System.IO.File]::ReadAllLines($jwtEnvFile))
+    for ($i = 0; $i -lt $jwtLines.Count; $i++) {
+        if ($jwtLines[$i] -match '^\s*JWT_SECRET_KEY\s*=') { $jwtLines.RemoveAt($i); break }
+    }
+    $jwtLines.Add("JWT_SECRET_KEY=$jwtSecret") | Out-Null
+    # ⛔ 不能用 Set-Content -Encoding UTF8：PS 5.1 会写 BOM，pydantic-settings 按
+    # utf-8 读时首键名变 "\ufeffapp_name" 报 extra_forbidden。必须无 BOM UTF-8。
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllLines($jwtEnvFile, [string[]]$jwtLines, $utf8NoBom)
+    Write-Host "Generated random JWT_SECRET_KEY -> $jwtEnvFile (install marker existed but .env lacked a real secret)"
+}
+
 $pythonExe = Ensure-BackendPythonEnvironment
 
 $previousDbHost = $env:DATABASE_HOST
