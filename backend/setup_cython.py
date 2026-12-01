@@ -63,9 +63,8 @@ COPY_FILES = [
     # 全国行政区划中心点（fetch_region_centroids.py 生成，~130KB）：
     # 部署初始化时按 REGION_SEED_COUNTIES 计算 system_config.map_center（地图默认中心点）。
     "app/db/region_centroids.json",
-    # 全国行政区划数据包（fetch_region_seed.py --full 生成，~12MB）：
-    # 目标机 .env 配 REGION_SEED_COUNTIES 后，首次启动自动初始化对应区域树。
-    "app/db/region_full.zip",
+    # ⛔ region_full.zip 已废弃（2026-12-01 清理）：区域初始化统一走 region_seed.json，
+    #    build_county_items() 在 zip 缺失时返回 None，无任何调用方。
 ]
 
 

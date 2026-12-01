@@ -160,8 +160,8 @@ $envLines = [System.Collections.Generic.List[string]]($envLines | Where-Object {
 $envLines.Add("TARGET_SRID=$TargetSrid") | Out-Null
 
 # ── 区域初始化范围（6 位国家统计局县级区划码，可选）──
-# 写进 .env 后，后端首次启动 bootstrap 会从随包分发的 region_full.zip 自动
-# 「缺则补」出 省->市->县->镇->村 五级区域，部署人无需手工录入任何区域。
+# 写进 .env 后，后端首次启动 bootstrap 会从随包分发的 region_seed.json 自动
+# 「缺则补」出 区域树，部署人无需手工录入任何区域。
 $existingCounties = $null
 $countyLine = Select-String -Path $backendEnv -Pattern '^\s*REGION_SEED_COUNTIES\s*=\s*(\S*)' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($countyLine) { $existingCounties = $countyLine.Matches[0].Groups[1].Value }
