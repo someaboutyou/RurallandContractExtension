@@ -360,7 +360,8 @@
  *
  * keep-alive：本页在 MobileLayout 的 include 名单里，切 tab 不重建地图。
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, onActivated, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { Map as OlMap } from "ol";
 import View from "ol/View";
 import Feature from "ol/Feature";
@@ -391,6 +392,8 @@ import { fetchMapLayers } from "../../api/mapLayer";
 import { fetchTifImageryList, tifImageryFileUrl } from "../../api/tifImagery";
 import {
   fetchSurveyBatches,
+  fetchSurveyParcels,
+  fetchSurveyResult,
   fetchSurveyTasks,
   generateNextSurveyParcelCode,
   persistSurveyPendingOperation,
@@ -1277,7 +1280,78 @@ function onSheetClosed() {
   highlightLayer?.getSource()?.clear();
 }
 
-onMounted(initMap);
+// ---- 深链勾绘意图（2026-11-30）：从「地块与勾绘」页带挂接户跳入 ----
+// query: addParcel=1&batchId&contractorUid。消费后立即 replace 清 query ——
+// 本页在 keep-alive 名单里，不清的话 onActivated（含首挂载后的那次）会重复触发。
+const route = useRoute();
+const router = useRouter();
+
+function consumeDrawIntent() {
+  const query = route.query || {};
+  if (query.addParcel !== "1") return;
+  const batchId = String(query.batchId || "");
+  const contractorUid = String(query.contractorUid || "");
+  router.replace({ name: "mobile-map" });
+  if (!batchId || !contractorUid) return;
+  presetAddParcel(batchId, contractorUid);
+}
+
+/** 预置挂接户并直接进入十字标勾绘（免手选批次/户）。
+ *  户名仅用于表单展示，取不到不阻塞；落库时后端仍按任务写权限全量校验。 */
+async function presetAddParcel(batchId, contractorUid) {
+  addParcelTask.value = { batchId, contractorUid, cbfmc: "" };
+  try {
+    const { data } = await fetchSurveyResult(batchId, contractorUid);
+    addParcelTask.value.cbfmc = data?.data?.name || "";
+  } catch (_error) {
+    // 户名拉取失败不阻塞勾绘
+  }
+  // 先进入绘制模式（enterDraw 里 clearSelection 会清高亮层），再叠加本户地块参照
+  startAddParcelDraw();
+  highlightHouseholdParcels(batchId, contractorUid);
+}
+
+/** 高亮本户已有地块并 fit，供勾绘时对照位置（与地块页同一条接口，自带权限校验）。 */
+async function highlightHouseholdParcels(batchId, contractorUid) {
+  if (!mapRef.value) return;
+  try {
+    const { data } = await fetchSurveyParcels(batchId, contractorUid, { page: 1, page_size: 200 });
+    const items = data?.data?.items || [];
+    const source = ensureHighlightLayer().getSource();
+    const format = new GeoJSON();
+    const projection = mapRef.value.getView().getProjection();
+    let extent = null;
+    for (const item of items) {
+      if (!item?.geometry) continue;
+      try {
+        const feature = format.readFeature(item.geometry, {
+          dataProjection: "EPSG:4326",
+          featureProjection: projection,
+        });
+        source.addFeature(feature);
+        const box = feature.getGeometry()?.getExtent();
+        if (box && box.every(Number.isFinite)) {
+          extent = extent
+            ? [Math.min(extent[0], box[0]), Math.min(extent[1], box[1]), Math.max(extent[2], box[2]), Math.max(extent[3], box[3])]
+            : box;
+        }
+      } catch (_error) {
+        // 单条图形损坏不影响其余地块展示
+      }
+    }
+    if (extent) {
+      mapRef.value.getView().fit(extent, { padding: [80, 40, 300, 40], maxZoom: 18, duration: 400 });
+    }
+  } catch (_error) {
+    // 参照高亮失败不阻塞勾绘
+  }
+}
+
+onMounted(async () => {
+  await initMap();
+  consumeDrawIntent();
+});
+onActivated(consumeDrawIntent);
 </script>
 
 <style scoped>

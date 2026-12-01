@@ -27,6 +27,30 @@
         </div>
       </div>
 
+      <!-- ══════════ 农户纠错批注（与 PC 端 ContractorDialog 横幅同口径） ══════════ -->
+      <van-cell-group v-if="pendingCorrections.length" inset title="农户纠错待处理（来自扫码门户）">
+        <div v-for="item in pendingCorrections" :key="item.id" class="m-fc">
+          <div class="m-fc__field">
+            {{ item.fieldLabel }}
+            <van-tag type="danger" plain>待处理</van-tag>
+          </div>
+          <div class="m-fc__values">
+            当前值：<span class="m-fc__old">{{ item.oldValue || "（空）" }}</span>
+            → 农户建议：<b>{{ suggestionText(item) }}</b>
+          </div>
+          <div v-if="item.reason" class="m-fc__reason">农户说明：{{ item.reason }}</div>
+          <div v-if="isParcelField(item)" class="m-fc__hint">
+            地块字段请在地块调查模块修改，此处仅展示
+          </div>
+          <div v-else class="m-fc__actions">
+            <van-button size="small" type="primary" plain @click="onCorrectionAction(item)">
+              {{ isSpecialCorrection(item) ? "已手工处理" : "采用" }}
+            </van-button>
+            <van-button size="small" plain @click="openReject(item)">不改了</van-button>
+          </div>
+        </div>
+      </van-cell-group>
+
       <!-- ══════════ 编辑模式：承包方信息表单 ══════════ -->
       <template v-if="editing">
         <van-cell-group inset title="承包方信息（18位编码由系统管理）">
@@ -296,6 +320,26 @@
       :scan-mode="addMemberScanMode"
       @confirm="onMemberConfirm"
     />
+
+    <!-- 农户纠错「不改了」原因弹层（原因必填，农户端可见） -->
+    <van-popup teleport="body" :show="rejectState.visible" position="bottom" round>
+      <div class="m-fc-reject">
+        <p class="m-fc-reject__title">不改了：请填写原因（农户会看到）</p>
+        <van-field
+          v-model="rejectState.note"
+          type="textarea"
+          rows="2"
+          autosize
+          maxlength="200"
+          show-word-limit
+          placeholder="必填"
+        />
+        <div class="m-fc-reject__actions">
+          <van-button plain round @click="rejectState.visible = false">取消</van-button>
+          <van-button type="danger" round @click="confirmReject">确认不改</van-button>
+        </div>
+      </div>
+    </van-popup>
   </div>
 </template>
 
@@ -329,6 +373,7 @@
  */
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { fetchFarmerPendingCorrections, resolveFarmerCorrections } from "../../api/contractor";
 import { fetchSurveyResult, fetchSurveyTasks, updateSurveyResult } from "../../api/survey";
 import { useDictionary } from "../../composables/useDictionary";
 import { changeTypeMap, resultStatusMap, surveyStatusMap } from "../../config/gisFieldMaps";
@@ -413,6 +458,119 @@ const memberAutoScan = ref(false);
 const addMemberScanMode = ref("idcard");
 let editingMemberWasHead = false;
 const deleteReason = reactive({ visible: false, target: null });
+
+/* ---- 农户纠错批注（口径与 PC 端 ContractorDialog 横幅同源，2026-11-30 移动端补齐） ---- */
+// 纠错单存库字段名（cbfmc/cyzjhm…）→ 表单驼峰（name/idNo…），映射与 PC 端一字不差
+const HOUSEHOLD_FIELD_MAP = { cbfmc: "name", cbfzjhm: "idNo", lxdh: "mobile", cbfdz: "address", yzbm: "postcode" };
+const MEMBER_FIELD_MAP = { cyxm: "name", cyzjhm: "idNo", yhzgx: "relationToHead" };
+const pendingCorrections = ref([]);
+const rejectState = reactive({ visible: false, item: null, note: "" });
+
+function isSpecialCorrection(item) {
+  return typeof item.fieldKey === "string" && item.fieldKey.startsWith("__");
+}
+
+/** 地块表字段（非定位类）：调查录入弹窗改不了，只展示 */
+function isParcelField(item) {
+  return item.targetTable === "survey_dk_result" && item.fieldKey !== "__parcel_location__";
+}
+
+/** 特殊纠错项（新增成员/户主更正/地块重绘）：new_value 是 JSON，展示成可读文本 */
+function suggestionText(item) {
+  if (!isSpecialCorrection(item)) return item.newValue;
+  if (item.fieldKey === "__parcel_location__") return "农户重绘了地块位置（新边界图形已随建议保存）";
+  try {
+    const p = JSON.parse(item.newValue);
+    const rel = p.relation ? "，与户主关系：" + p.relation : "";
+    return "姓名 " + p.name + "，证号 " + p.idNo + rel;
+  } catch {
+    return item.newValue;
+  }
+}
+
+async function loadPendingCorrections() {
+  pendingCorrections.value = [];
+  if (!contractorUid.value) return;
+  try {
+    const { data } = await fetchFarmerPendingCorrections(contractorUid.value);
+    pendingCorrections.value = data?.data || [];
+  } catch {
+    // 批注加载失败不阻断页面（列表接口不可用时的降级）
+  }
+}
+
+/** 采用 / 已手工处理。「采用」把建议值填进表单（必要时报成员行），保存后生效 */
+function onCorrectionAction(item) {
+  if (isSpecialCorrection(item)) {
+    // 结构性建议无法自动填表：调查员手工处理後标记闭环（同 PC markSpecialResolved）
+    markSpecialResolved(item);
+    return;
+  }
+  if (item.targetTable === "survey_cbf_result") {
+    const key = HOUSEHOLD_FIELD_MAP[item.fieldKey];
+    if (!key) return;
+    if (!editing.value) editing.value = true;
+    form[key] = item.newValue;
+  } else if (item.targetTable === "survey_cbf_jtcy_result") {
+    const key = MEMBER_FIELD_MAP[item.fieldKey];
+    const member = members.value.find((m) => m.memberUid === item.targetUid);
+    if (!member || !key) {
+      showToast("未找到对应家庭成员，请手工核对");
+      return;
+    }
+    if (!editing.value) editing.value = true;
+    member[key] = item.newValue;
+  } else {
+    return;
+  }
+  showToast("已填入建议值，保存后生效");
+}
+
+async function markSpecialResolved(item) {
+  try {
+    await resolveFarmerCorrections({ acceptIds: [item.id], rejectItems: [] });
+    pendingCorrections.value = pendingCorrections.value.filter((c) => c.id !== item.id);
+    showToast("已标记处理完成");
+  } catch (error) {
+    showToast(error?.response?.data?.detail || "处理失败");
+  }
+}
+
+function openReject(item) {
+  Object.assign(rejectState, { visible: true, item, note: "" });
+}
+
+async function confirmReject() {
+  const note = String(rejectState.note || "").trim();
+  if (!note) {
+    showToast("必须填写原因");
+    return;
+  }
+  try {
+    await resolveFarmerCorrections({ acceptIds: [], rejectItems: [{ id: rejectState.item.id, note }] });
+    pendingCorrections.value = pendingCorrections.value.filter((c) => c.id !== rejectState.item.id);
+    rejectState.visible = false;
+    showToast("已标记为不修改，农户端可见原因");
+  } catch (error) {
+    showToast(error?.response?.data?.detail || "处理失败");
+  }
+}
+
+/** 保存成功后整批提交判定（同 PC settlePendingCorrections）：
+ *  服务端按「当前库值 vs 建议值/原值」判定，改了→采纳、没动→保持待处理；
+ *  ⛔ 特殊项不随保存自动判定——必须显式点「已手工处理」或「不改了」。 */
+async function settlePendingCorrections() {
+  if (!pendingCorrections.value.length) return;
+  try {
+    await resolveFarmerCorrections({
+      acceptIds: pendingCorrections.value.filter((c) => !isSpecialCorrection(c)).map((c) => c.id),
+      rejectItems: [],
+    });
+    pendingCorrections.value = [];
+  } catch {
+    // 判定失败不影响保存结果；下次进入仍会看到待处理项
+  }
+}
 
 /* ---- 通用 picker / date picker ---- */
 const picker = reactive({ visible: false, title: "", key: "", options: [] });
@@ -588,6 +746,7 @@ async function loadResult() {
     if (result.value) {
       hydrateForm(result.value);
       await loadCanWrite(result.value.code);
+      await loadPendingCorrections();
     }
   } catch (error) {
     showToast(error?.response?.data?.detail || "调查数据加载失败");
@@ -771,6 +930,7 @@ async function handleSave() {
       pendingOperations: [],
     };
     await updateSurveyResult(batchId.value, contractorUid.value, payload);
+    await settlePendingCorrections();
     showToast("调查结果已保存");
     markTaskListDirty();
     editing.value = false;
@@ -965,5 +1125,82 @@ onMounted(loadResult);
 
 .m-detail__actions {
   padding: 20px 16px 0;
+}
+
+/* 农户纠错横幅（样式对齐 PC 端 farmer-correction-banner 的信息密度） */
+.m-fc {
+  padding: 9px 12px 8px;
+  background: #fff;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.m-fc:last-child {
+  border-bottom: none;
+}
+
+.m-fc__field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2d3d;
+}
+
+.m-fc__values {
+  margin-top: 3px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #606976;
+  word-break: break-all;
+}
+
+.m-fc__old {
+  color: #969799;
+}
+
+.m-fc__values b {
+  color: #1d72d2;
+}
+
+.m-fc__reason {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #909399;
+}
+
+.m-fc__hint {
+  margin-top: 5px;
+  font-size: 12px;
+  color: #ee9c01;
+}
+
+.m-fc__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 7px;
+}
+
+/* 不改了原因弹层 */
+.m-fc-reject {
+  padding: 18px 16px calc(16px + env(safe-area-inset-bottom));
+}
+
+.m-fc-reject__title {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2d3d;
+}
+
+.m-fc-reject__actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.m-fc-reject__actions .van-button {
+  flex: 1;
 }
 </style>

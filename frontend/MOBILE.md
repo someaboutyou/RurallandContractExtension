@@ -415,7 +415,7 @@ if (ro() && !n && (e.path === "/" || e.redirectedFrom?.path === "/"))
 ## 十一、待办
 
 - [ ] 装到真机/模拟器实测：定位授权、拍照授权、连后端跑通"我的待调查"
-- [ ] 勾绘地图（二期）：内嵌 OpenLayers，复用 `useAddParcelGeometry.js`（`ol/interaction/Draw`）/ `useSplitParcel.js` / `useParcelDraftMap.js`
+- [x] 勾绘地图（2026-11-30 接通）：MobileParcelView 深链跳 `/m/map`（query `addParcel=1&batchId&contractorUid`），MobileMapView 消费意图后预置挂接户 + 高亮本户地块 + 直接进入十字标勾绘；复用地图页既有 validate→persist 管线，未走 PC 的 useAddParcelGeometry（移动端用十字标画点，比手指 Draw 更准，且落库走 `parcels/persist` 免整份结果提交）。切割/换位仍留 PC
 - [ ] 成员 / 地块的编辑提交（接口已就绪：`updateSurveyResult`、`maintainSurveyMembers`、`saveParcelBoundary`）
 - [ ] 应用图标与启动页（`@capacitor/assets`）
 - [ ] 表单草稿本地暂存（防切后台被回收导致数据丢失）

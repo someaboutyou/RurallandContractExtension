@@ -23,7 +23,7 @@
     </van-cell-group>
 
     <van-cell-group inset title="地块勾绘">
-      <van-cell title="打开勾绘地图" is-link value="待接入" @click="onDrawHint" />
+      <van-cell title="打开勾绘地图" is-link value="进入" @click="openSketchMap" />
     </van-cell-group>
 
     <p class="m-parcel__hint">
@@ -34,7 +34,7 @@
 
 <script setup>
 /**
- * 地块清单 + 现场定位（勾绘的地图载体留待二期接入）。
+ * 地块清单 + 现场定位 + 勾绘入口。
  *
  * 已接通的：
  * - 地块清单 `GET /surveys/batches/{id}/results/{uid}/parcels` → `data.data.items`
@@ -42,20 +42,20 @@
  *   **App 内用 Capacitor 原生定位，不受 HTTPS 约束**（这是套壳相比纯 H5 的实打实的优势）；
  *   浏览器打开则需要 HTTPS 安全上下文，否则会明确提示"浏览器已禁用定位"。
  * - 坐标系为 WGS84，与项目 EPSG:4326/3857 地图直接一致，无需纠偏。
- *
- * 待接入（二期）：
- * - 勾绘地图 = OpenLayers 内嵌页，直接复用 PC 端的
- *   `composables/survey/useAddParcelGeometry.js`（`ol/interaction/Draw`）
- *   与 `useSplitParcel.js` / `useParcelDraftMap.js`；
+ * - 勾绘地图（2026-11-30 接通）：跳转 `/m/map`（MobileMapView），带 query 深链
+ *   `addParcel=1&batchId&contractorUid` —— 地图页消费该意图后**预置挂接户**
+ *   （免手选批次/户）并自动进入十字标勾绘模式，同时高亮本户已有地块供参照。
+ *   勾绘→校验→落库复用地图页既有管线（validate-geometry → parcels/persist）。
  *   界址点/界址线的正式维护仍按既定边界留在 PC 端。
  */
 import { computed, onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { fetchSurveyParcels } from "../../api/survey";
 import { describeAccuracy, getCurrentPosition, isNativePlatform } from "../native/location.js";
 import { VanButton, VanCell, VanCellGroup, showToast } from "../ui.js";
 
 const route = useRoute();
+const router = useRouter();
 
 const batchId = computed(() => String(route.params.batchId || ""));
 const contractorUid = computed(() => String(route.params.contractorUid || ""));
@@ -101,8 +101,16 @@ async function onLocate() {
   }
 }
 
-function onDrawHint() {
-  showToast("勾绘地图将在二期接入（复用 PC 端 OpenLayers 勾绘能力）");
+/** 跳地图页勾绘：query 深链携带挂接户，地图页消费后预置任务并进入绘制模式 */
+function openSketchMap() {
+  router.push({
+    name: "mobile-map",
+    query: {
+      addParcel: "1",
+      batchId: batchId.value,
+      contractorUid: contractorUid.value,
+    },
+  });
 }
 
 onMounted(loadParcels);
