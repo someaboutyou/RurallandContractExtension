@@ -9,12 +9,10 @@ $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 
-# ⛔ 安装目录必须纯 ASCII。initdb 在 GBK 控制台下传中文路径给 bootstrap 子进程时
-# 按 GBK 落盘、后端按 UTF8 解码，报 "invalid byte sequence for encoding \"UTF8\": 0xb6"
-# （0xb6 = GBK "二" 首字节），initdb 清空 pgdata 后失败。必须在安装阶段就拦下。
-if ($projectRoot -match '[^\x00-\x7F]') {
-    throw "Install path contains non-ASCII characters, PostgreSQL initdb will fail: $projectRoot`nPlease move/extract the whole system folder to an ASCII-only path, e.g. D:\RurallandContractExtension"
-}
+# 安装目录可以含中文：PostgreSQL 只有 bin\share 目录需要纯 ASCII 路径
+# （initdb 的 post-bootstrap 子进程会把 share 路径写进输入流，按 UTF8 解码中文
+# 会报 "invalid byte sequence for encoding \"UTF8\": 0xb2"）。start-postgres.ps1
+# 会自动给 runtime\windows\postgresql 建 ASCII 目录联接来绕开，这里不再拦截。
 
 $runtimeRoot = Join-Path $projectRoot "runtime"
 $stateDir = Join-Path $runtimeRoot ".state"

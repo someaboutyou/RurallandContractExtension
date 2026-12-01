@@ -49,6 +49,9 @@ scripts/   项目中用到的启动脚本
 - 后端编译产物在 `backend/dist/`，运行时从该目录启动
 - 源码 `backend/app/*.py` 保留在开发环境中，不随打包发布
 - 不依赖 npm / Node.js
+- 安装目录可含中文（如 `D:\迅雷下载`）：PostgreSQL 只要求 `bin\share` 为 ASCII 路径，
+  `start-postgres.ps1` 会自动在 `%ProgramData%\RurallandContractExtension\pg-<hash>`
+  建目录联接（junction）作为 ASCII 别名；`runtime\data` 数据目录仍在原位置。
 
 ## 数据模型约定
 

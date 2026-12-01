@@ -16,14 +16,89 @@ if ([string]::IsNullOrWhiteSpace($DbUser)) { $DbUser = "RurallandContractExtensi
 if ([string]::IsNullOrWhiteSpace($DbPassword)) { $DbPassword = "RurallandContractExtension" }
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-
-# ⛔ 安装路径必须纯 ASCII：中文路径经 GBK 控制台传给 initdb/bootstrap 子进程后
-# 按 UTF8 解码失败（"invalid byte sequence for encoding \"UTF8\": 0xb6"）。
-if ($projectRoot -match '[^\x00-\x7F]') {
-    throw "Install path contains non-ASCII characters, PostgreSQL initdb will fail: $projectRoot`nPlease move/extract the whole system folder to an ASCII-only path, e.g. D:\RurallandContractExtension"
-}
 $runtimeRoot = Join-Path $projectRoot "runtime"
-$pgHome = Join-Path $runtimeRoot "windows\postgresql"
+$pgHomeReal = Join-Path $runtimeRoot "windows\postgresql"
+
+# ── PostgreSQL 运行目录的 ASCII 别名 ────────────────────────────────────────
+# initdb 的 post-bootstrap 子进程会把 share 目录（...\postgresql\share）路径写进
+# bootstrap 输入流；该路径含中文（如 D:\迅雷下载\...）时按 UTF8 解码失败，报
+# "invalid byte sequence for encoding \"UTF8\": 0xb2" 并回滚刚建好的 pgdata。
+# 数据目录本身可以含中文（实测无影响），只有 bin/share 所在路径必须是 ASCII。
+# 因此给 runtime\windows\postgresql 建一个 ASCII 目录联接（junction），之后所有
+# PostgreSQL 可执行文件都从别名路径调用；别名创建失败才提示用户换纯英文路径。
+function Test-AsciiPath([string]$Path) {
+    return ($Path -notmatch '[^\x00-\x7F]')
+}
+
+function Get-PgAsciiHome([string]$Target) {
+    if (Test-AsciiPath $Target) {
+        return $Target
+    }
+
+    # 1) NTFS 8.3 短路径：卷上已生成短名时直接可用，不额外产生目录。
+    try {
+        $shortPath = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($Target).ShortPath
+        if ($shortPath -and (Test-AsciiPath $shortPath) -and
+            (Test-Path -LiteralPath (Join-Path $shortPath "bin\initdb.exe"))) {
+            return $shortPath
+        }
+    } catch { }
+
+    # 2) 在纯 ASCII 的公共目录下建 junction 指向真实 PostgreSQL 目录。
+    #    用真实路径的哈希做名字，同一份安装重复启动时复用同一个联接。
+    $sha1 = [System.Security.Cryptography.SHA1]::Create()
+    try {
+        $hashBytes = $sha1.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Target.ToLowerInvariant()))
+    } finally {
+        $sha1.Dispose()
+    }
+    $hash = -join ($hashBytes[0..7] | ForEach-Object { $_.ToString("x2") })
+
+    # ProgramData / Public 通常是 C:\ProgramData、C:\Users\Public（纯 ASCII）且
+    # 普通用户可建子目录；TEMP 等放在后面兜底。
+    $candidates = @(
+        $env:ProgramData,
+        $env:PUBLIC,
+        $env:LOCALAPPDATA,
+        $env:TEMP,
+        (Join-Path $env:SystemRoot "Temp")
+    )
+    foreach ($base in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($base) -or -not (Test-AsciiPath $base)) {
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $base)) {
+            continue
+        }
+        $link = Join-Path $base "RurallandContractExtension\pg-$hash"
+        try {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $link) | Out-Null
+            if (Test-Path -LiteralPath $link) {
+                $item = Get-Item -LiteralPath $link -Force
+                $existingTarget = [string](@($item.Target) | Select-Object -First 1)
+                if ($item.LinkType -and $existingTarget -and
+                    $existingTarget.TrimEnd('\') -ieq $Target.TrimEnd('\')) {
+                    return $link
+                }
+                # 只清理自己建过的联接；同名普通目录一律不动，换下一个候选目录。
+                if (-not $item.LinkType) {
+                    continue
+                }
+                [System.IO.Directory]::Delete($link)
+            }
+            & cmd.exe /c "mklink /J `"$link`" `"$Target`"" *> $null
+            if (Test-Path -LiteralPath (Join-Path $link "bin\initdb.exe")) {
+                return $link
+            }
+        } catch { }
+    }
+
+    throw ("安装路径含非 ASCII 字符，且无法创建 ASCII 目录联接：$Target`n" +
+        "PostgreSQL initdb 在中文 bin/share 路径下会失败。请把整个系统目录移动到纯英文路径" +
+        "（如 D:\RurallandContractExtension）后重试。")
+}
+
+$pgHome = Get-PgAsciiHome $pgHomeReal
 $pgBin = Join-Path $pgHome "bin"
 $pgData = Join-Path $runtimeRoot "data\pgdata"
 $logDir = Join-Path $runtimeRoot "logs"
