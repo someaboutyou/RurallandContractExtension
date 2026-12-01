@@ -65,7 +65,7 @@ def find_gdb_path(root_dir: str) -> str:
             return str(path)
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
-        detail="ZIP \u2558\u2569\u256c\u2566\u255e\u2562\u255f\u2592\u2551\u256a\u2565\u2562\u2563\u255f\u256c .gdb \u255b\u255c\u255f\u2553",
+        detail="ZIP 压缩包中未找到 .gdb 目录",
     )
 
 
@@ -97,7 +97,7 @@ async def upload_gdb_archive(
     if not batch.region_code:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="\u2569\u2560\u255b\u2551\u2551\u256a GDB \u2553\u255e\u2559\u255c\u2568\u2592\u2557\u255e\u256c\u2564\u2555\u2569\u2560\u255b\u2551\u2551\u256a\u2568\u2568\u255c\u2552",
+            detail="导入批次缺少区域代码，无法导入 GDB 数据",
         )
     content = await upload_file.read()
     if not content:
@@ -117,7 +117,7 @@ async def start_gdb_import_job(
     if not batch.region_code:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="\u2569\u2560\u255b\u2551\u2551\u256a GDB \u2553\u255e\u2559\u255c\u2568\u2592\u2557\u255e\u256c\u2564\u2555\u2569\u2560\u255b\u2551\u2551\u256a\u2568\u2568\u255c\u2552",
+            detail="导入批次缺少区域代码，无法导入 GDB 数据",
         )
     content = await upload_file.read()
     if not content:
@@ -173,7 +173,7 @@ def launch_gdb_import_job(
         job_id,
         {
             "status": "queued",
-            "message": "\u95e8\u2559\u2554\u2553\u2568\u256b \u2553\u2561\u256b\u255c \u2569\u2560\u255b\u2551\u2551\u256a\uff1a",
+            "message": "排队等待导入：",
             "filename": filename,
         },
     )
