@@ -88,8 +88,14 @@ def main() -> None:
     tag = f"cpython-{sys.version_info.major}{sys.version_info.minor}"
 
     if (root / "Lib").is_dir():
-        # 形态 1：python 根目录
+        # 形态 1a：Windows python 根目录（stdlib 在 Lib\）
         lib_dir = root / "Lib"
+        tests_removed = drop_dirs(lib_dir / "site-packages", TEST_DIR_NAMES, search_subdirs=True)
+        stdlib_removed = drop_dirs(lib_dir, STDLIB_DROP_DIRS, search_subdirs=False)
+        print(f"已剔除目录：site-packages tests/test {tests_removed} 个，stdlib {stdlib_removed} 个")
+    elif any(root.glob("lib/python3.*")):
+        # 形态 1b：Linux python 根目录（stdlib 在 lib/python3.X，pbs/conda 布局）
+        lib_dir = next(root.glob("lib/python3.*"))
         tests_removed = drop_dirs(lib_dir / "site-packages", TEST_DIR_NAMES, search_subdirs=True)
         stdlib_removed = drop_dirs(lib_dir, STDLIB_DROP_DIRS, search_subdirs=False)
         print(f"已剔除目录：site-packages tests/test {tests_removed} 个，stdlib {stdlib_removed} 个")

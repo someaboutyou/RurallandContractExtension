@@ -35,7 +35,8 @@ if "$PG_BIN/pg_ctl" status -D "$PG_DATA" >/dev/null 2>&1; then
   echo "PostgreSQL is already running."
 else
   if [[ ! -f "$PG_DATA/PG_VERSION" ]]; then
-    DB_PASSWORD=$(tr -dc 'A-Za-z0-9!#$%&*' < /dev/urandom | head -c24)
+    # ⛔ 密码只许字母数字：!#$%&* 会打碎连接 URI（与 install.ps1 口径一致）
+    DB_PASSWORD=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c24)
     echo "Generated random database password (stored in runtime/.state/runtime.env)"
     echo "$DB_PASSWORD" > "$STATE_DIR/.db-password"
 

@@ -64,6 +64,8 @@ $excludedDirs = @(
     "runtime\data",
     "runtime\logs",
     "runtime\.state",
+    # ⛔ Windows 包不携带 Linux 运行时（口径对齐：Linux 包 package.sh 排除 runtime/windows）
+    "runtime\linux",
     # 运行临时目录：曾混入 5 个 1.2G 测试 TIFF + raster-publish 产物（占包体积 76%+）
     "runtime\temp",
     "runtime\windows\postgresql\pgAdmin 4",

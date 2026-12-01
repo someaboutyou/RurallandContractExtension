@@ -72,7 +72,8 @@ TARGET_DB_PASSWORD="${DATABASE_PASSWORD:-RurallandContractExtension}"
 
 if [[ "$NEEDS_PASSWORD_ROTATION" -eq 1 && "$TARGET_DB_PASSWORD" == "RurallandContractExtension" ]]; then
   echo "Database password is still the default value. Rotating to a random password (data preserved)..."
-  NEW_PASSWORD=$(tr -dc 'A-Za-z0-9!#$%&*' < /dev/urandom | head -c24)
+  # ⛔ 密码只许字母数字：!#$%&* 会打碎连接 URI（与 start-postgres.sh 口径一致）
+  NEW_PASSWORD=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c24)
   ESCAPED_PASSWORD="${NEW_PASSWORD//\'/\'\'}"
   PGPASSWORD="$TARGET_DB_PASSWORD" "$PG_BIN/psql" -h "$TARGET_DB_HOST" -p "$TARGET_DB_PORT" -U "$TARGET_DB_USER" -d "$TARGET_DB_NAME" -c "ALTER ROLE \"$TARGET_DB_USER\" PASSWORD '$ESCAPED_PASSWORD'"
   if [[ $? -ne 0 ]]; then
