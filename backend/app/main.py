@@ -177,7 +177,23 @@ def create_app() -> FastAPI:
     # 部分浏览器会当成网页渲染而不是触发下载；这里显式补上标准类型。
     import mimetypes
 
+    # ⛔ 必须先 init() 再 add_type：add_type 若发生在惰性 init 之前，
+    # init() 重建映射时会连同注册表读取一起把预注册的类型冲掉。
+    # 先 init 固化映射（含注册表），再覆盖注册表的错误值（如 .js → text/plain）。
+    mimetypes.init()
     mimetypes.add_type("application/vnd.android.package-archive", ".apk")
+    # ⛔ 前端静态文件同理：FileResponse 未显式指定 media_type 时按扩展名猜，
+    # 目标机注册表缺 .js/.mjs/.wasm/.css 映射会退回 text/plain，触发浏览器
+    # 严格 MIME 校验报 "Expected a JavaScript-or-Wasm module script ..."
+    # （2026-11-30 新打包机实锤）。add_type 会覆盖注册表错误映射。
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/javascript", ".mjs")
+    mimetypes.add_type("text/css", ".css")
+    mimetypes.add_type("application/wasm", ".wasm")
+    mimetypes.add_type("image/svg+xml", ".svg")
+    mimetypes.add_type("application/json", ".json")
+    mimetypes.add_type("font/woff2", ".woff2")
+    mimetypes.add_type("font/woff", ".woff")
 
     app_downloads_dir = STORAGE_DIR / "app-downloads"
     app_downloads_dir.mkdir(parents=True, exist_ok=True)
