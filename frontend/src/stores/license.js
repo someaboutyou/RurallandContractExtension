@@ -8,6 +8,7 @@ const STATUS_TEXT_MAP = {
   machine_mismatch: "机器码不匹配",
   expired: "授权已过期",
   tampered: "授权文件被篡改",
+  clock_tampered: "检测到服务器时钟回拨，授权已锁定，请校正服务器时间或联系管理员复位",
 };
 
 /** 自动检查间隔：10 分钟 */
@@ -109,7 +110,9 @@ export const useLicenseStore = defineStore("license", () => {
       if (isValid.value) {
         hideDialog();
       } else {
-        showDialog(STATUS_TEXT_MAP[info.status] || info.error_message || "未知错误");
+        // 优先透出后端 error_message（如 clock_tampered 携带回拨天数与复位指引），
+        // 状态映射只做兜底（error_message 意外为空时仍有可读文案）
+        showDialog(info.error_message || STATUS_TEXT_MAP[info.status] || "未知错误");
         if (!machineCode.value) {
           fetchMachineCode();
         }

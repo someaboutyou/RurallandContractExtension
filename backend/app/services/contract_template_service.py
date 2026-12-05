@@ -163,6 +163,29 @@ class ContractTemplateService:
             autoescape=False,
         )
 
+    def _template_for(
+        self, db: Session | None, *, filename: str, region_code: str | None
+    ):
+        """按区域变体链（镇码+key → 县码+key → 默认母版）取模板。
+
+        - 业务渲染层只认文件名，registry key 由 ``template_key_for_filename``
+          反查（单一事实源，不在两处维护映射）；
+        - ``db`` / ``region_code`` 缺省时直接回落默认母版文件（兼容无 db 的
+          透传型渲染入口，如 ``render_plot_sketch_map`` 的旧调用方式）。
+        """
+        from app.services.print_template_resolver import (
+            resolve_print_template,
+            template_key_for_filename,
+        )
+
+        if db is None or not region_code:
+            return self._env.get_template(filename)
+        key = template_key_for_filename(filename)
+        if key is None:
+            return self._env.get_template(filename)
+        resolved = resolve_print_template(db, key, region_code)
+        return Environment(autoescape=False).from_string(resolved["source"])
+
     # ── public ──────────────────────────────────────────
 
     def render_contract(
@@ -274,7 +297,11 @@ class ContractTemplateService:
             "household_head": household_head,
             "family_members": family_members,
         }
-        template = self._env.get_template("contract.html")
+        # 区域变体：发包方编码（回落承包方编码）→ 镇码 → 县码 → 默认母版
+        template = self._template_for(
+            db, filename="contract.html",
+            region_code=issuer_fbfbm or contract.cbfbm,
+        )
         return template.render(**ctx)
 
     def render_survey_contract(
@@ -417,12 +444,22 @@ class ContractTemplateService:
             # 末页附件「承包地块示意图」的数据包（版式与「承包地块示意图」tab 一致）
             "sketch": self.build_plot_sketch_data(db, parcels=parcels, contractor=contractor),
         }
-        template = self._env.get_template("contract.html")
+        template = self._template_for(
+            db, filename="contract.html", region_code=issuer_fbfbm or cbfbm,
+        )
         return template.render(**ctx)
 
-    def render_plot_sketch_map(self, **ctx) -> str:
-        """Render the contracted parcel sketch map HTML."""
-        template = self._env.get_template("poltsketchmap.html")
+    def render_plot_sketch_map(
+        self, db: Session | None = None, *, region_code: str | None = None, **ctx
+    ) -> str:
+        """Render the contracted parcel sketch map HTML.
+
+        ``db`` / ``region_code`` 由调用方传入（区域变体解析锚点 = 承包方编码）；
+        旧式调用（不带 db）回落默认母版。
+        """
+        template = self._template_for(
+            db, filename="poltsketchmap.html", region_code=region_code,
+        )
         return template.render(**ctx)
 
     def build_plot_sketch_data(
@@ -609,7 +646,10 @@ class ContractTemplateService:
             "inquiry_q2": "yes",
             "inquiry_q3": "",
         }
-        template = self._env.get_template("registration_application.html")
+        template = self._template_for(
+            db, filename="registration_application.html",
+            region_code=issuer_fbfbm or cbfbm,
+        )
         return template.render(**ctx)
 
     # ── 登记（延包）申请书：集体 / 单户（承包合同管理页） ─────────
@@ -677,7 +717,11 @@ class ContractTemplateService:
             "term_end": term_end,
             "family_number": str(family_number) if family_number else "",
         }
-        template = self._env.get_template("collective_registration_application.html")
+        # 区域变体锚点 = 批次区域码（可能为村/组级，解析时切前 9/6 位）
+        template = self._template_for(
+            db, filename="collective_registration_application.html",
+            region_code=batch.region_code,
+        )
         return template.render(**ctx)
 
     def render_household_application(self, db: Session, *, batch_id: int, contractor_uid: str) -> str:
@@ -806,7 +850,10 @@ class ContractTemplateService:
             "no_contract": no_contract,
             "applicant_date": applicant_date,
         }
-        template = self._env.get_template("household_registration_application.html")
+        template = self._template_for(
+            db, filename="household_registration_application.html",
+            region_code=issuer_fbfbm or contractor.cbfbm,
+        )
         return template.render(**ctx)
 
     def _resolve_region_chain(self, db: Session, batch) -> tuple[str, str, str, str]:
@@ -910,14 +957,20 @@ class ContractTemplateService:
         from app.services.survey.sheet import survey_sheet_service
 
         ctx = survey_sheet_service.build_land_change_context(db, cbfbm=cbfbm)
-        return self._env.get_template("land_change_sheet.html").render(**ctx)
+        template = self._template_for(
+            db, filename="land_change_sheet.html", region_code=cbfbm,
+        )
+        return template.render(**ctx)
 
     def render_member_change_sheet(self, db: Session, *, cbfbm: str) -> str:
         """《承包农户家庭成员变化情况摸底表》HTML。"""
         from app.services.survey.sheet import survey_sheet_service
 
         ctx = survey_sheet_service.build_member_change_context(db, cbfbm=cbfbm)
-        return self._env.get_template("member_change_sheet.html").render(**ctx)
+        template = self._template_for(
+            db, filename="member_change_sheet.html", region_code=cbfbm,
+        )
+        return template.render(**ctx)
 
     def render_cadastral_survey_batch(
         self, db: Session, *, cbfbms: list[str], batch_id: int | None = None,
@@ -970,7 +1023,21 @@ class ContractTemplateService:
         contractor_only: bool = False,
         include_point_sheets: bool = True,
     ) -> str:
-        template = self._env.get_template("cadastral_survey.html")
+        # 区域变体锚点：取首户的发包方编码（回落承包方编码）。批量打印按区域
+        # 筛选发起（前端 printSurveyFormsForRegion 带区域过滤），一批内的户
+        # 实际同镇；跨镇混合批次按首户区域解析，不做逐户混排（一份 HTML 作业
+        # 只能有一个母版，逐户混排会把不同 CSS 的页面拼进同一文档）。
+        anchor_region = ""
+        if packets:
+            first = packets[0]
+            anchor_region = (
+                (first.get("issuer") or {}).get("code")
+                or (first.get("contractor") or {}).get("code")
+                or ""
+            )
+        template = self._template_for(
+            db, filename="cadastral_survey.html", region_code=anchor_region,
+        )
         return template.render(
             packets=packets,
             # 「调查单位（机构）」不写死：取自字典项 survey_org，取不到才退回默认值。

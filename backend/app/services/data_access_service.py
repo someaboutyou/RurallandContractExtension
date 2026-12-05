@@ -63,7 +63,21 @@ class DataAccessService:
         return LEVEL_BY_LENGTH.get(len(normalized), "custom")
 
     def get_system_region_code(self) -> str | None:
+        """主授权区域码（多区域授权时为第一项；保留供旧调用方兼容）"""
         return self.normalize_region_code(license_validator.get_authorized_region_code())
+
+    def get_system_region_codes(self) -> list[str]:
+        """系统授权（license 文件）的授权区域码列表（2026-12-05 方案 B）。
+
+        多区域授权 = 同县内多个镇/村码；旧格式单区域授权 = 单元素列表；
+        授权无效 = 空列表。数据范围过滤与越权拦截一律以本列表为准。
+        """
+        codes: list[str] = []
+        for raw in license_validator.get_authorized_region_codes():
+            normalized = self.normalize_region_code(raw)
+            if normalized and normalized not in codes:
+                codes.append(normalized)
+        return codes
 
     def get_region_permissions(self, user: User) -> list[RegionPermission]:
         if user.role.data_scope == "all":
@@ -151,8 +165,11 @@ class DataAccessService:
         if not code:
             return
         normalized = self.normalize_region_code(code)
-        system_region_code = self.get_system_region_code()
-        if system_region_code and not normalized.startswith(system_region_code):
+        system_region_codes = self.get_system_region_codes()
+        # 多区域授权：任一授权码命中前缀即放行（2026-12-05 方案 B）
+        if system_region_codes and not any(
+            normalized.startswith(system_code) for system_code in system_region_codes
+        ):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
         if user.role.data_scope == "all":
             return
@@ -189,9 +206,11 @@ class DataAccessService:
         if not region_code:
             return
         normalized = self.normalize_region_code(region_code)
-        system_region_code = self.get_system_region_code()
-        if system_region_code and not (
-            normalized.startswith(system_region_code) or system_region_code.startswith(normalized)
+        system_region_codes = self.get_system_region_codes()
+        # 多区域授权：与任一授权码存在父子关系即放行（同 ensure_code_in_scope 口径）
+        if system_region_codes and not any(
+            normalized.startswith(system_code) or system_code.startswith(normalized)
+            for system_code in system_region_codes
         ):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
         if user.role.data_scope == "all":
@@ -229,9 +248,11 @@ class DataAccessService:
         if not region_code:
             return
         normalized = self.normalize_region_code(region_code)
-        system_region_code = self.get_system_region_code()
-        if system_region_code and not (
-            normalized.startswith(system_region_code) or system_region_code.startswith(normalized)
+        system_region_codes = self.get_system_region_codes()
+        # 多区域授权：与任一授权码存在父子关系即放行（筛选放宽口径，同上）
+        if system_region_codes and not any(
+            normalized.startswith(system_code) or system_code.startswith(normalized)
+            for system_code in system_region_codes
         ):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
         if user.role.data_scope == "all":

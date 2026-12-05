@@ -19,9 +19,8 @@ import re
 import calendar
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -29,6 +28,7 @@ from app.models.fbf import Fbf
 from app.models.region import Region
 from app.models.survey import SurveyCbdkxxResult, SurveyCbfResult, SurveyFbfResult
 from app.services import html_docx
+from app.services.print_template_resolver import resolve_print_template
 
 DOCX_MEDIA_TYPE = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -38,10 +38,8 @@ _UNSAFE_FILENAME = re.compile(r'[\\/:*?"<>|]')
 
 #: 版式统一收敛到打印模板（2026-11-12：原先内联手搓 HTML 不走母版，
 #: @page/.page 几何、行距、text-indent 全部被 html_docx 丢弃，样式怪异）。
-_TEMPLATE = Environment(
-    loader=FileSystemLoader(str(Path(__file__).resolve().parent.parent / "templates")),
-    autoescape=False,
-).get_template("village_announcement.html")
+#: 2026-12-02 起按发包方区域走「镇码 → 县码 → 默认」变体解析（模板多元化），
+#: 原模块级 get_template 只能取默认母版，已改为 export() 内按次解析。
 
 
 def _text(value) -> str:
@@ -202,7 +200,8 @@ class VillageAnnouncementExportService:
         unit_name = meta["unitName"]
         group_name = meta["groupName"]
         stamp = stamp_unit.strip()
-        body = _TEMPLATE.render(
+        resolved = resolve_print_template(db, "village-announcement", code)
+        body = Environment(autoescape=False).from_string(resolved["source"]).render(
             unit_name=unit_name,
             group_name=group_name,
             stamp_unit=stamp,

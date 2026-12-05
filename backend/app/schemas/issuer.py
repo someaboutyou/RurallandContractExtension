@@ -53,6 +53,12 @@ class IssuerRead(BaseModel):
     regionId: int | None = None
     region: str | None = None
     status: str | None = None
+    # 调查批次归属 + 批次任务分派人（survey_fbf_base 快照，最新批次）。
+    # assignedToName 与 surveyorName 不同源：前者是批次任务分配的系统用户，
+    # 后者是调查表上写的静态调查员姓名。
+    surveyBatchId: int | None = None
+    surveyBatchName: str | None = None
+    assignedToName: str | None = None
 
 
 class IssuerContractorRead(BaseModel):

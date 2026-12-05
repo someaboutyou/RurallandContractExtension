@@ -1,6 +1,6 @@
 import logging
 
-from sqlalchemy import inspect, text
+from sqlalchemy import Integer as _Integer, inspect, text
 from sqlalchemy.engine import Engine
 
 from app.core.crs import get_target_srid, srid_display_name
@@ -172,6 +172,130 @@ def upgrade_schema(engine: Engine) -> None:
     _seed_app_download_setting(engine)
     _normalize_sfgyr_yes_no_code(engine)
     _upgrade_farmer_portal(engine)
+    _upgrade_model_missing_columns(engine)
+    _backfill_legacy_variant_columns(engine)
+
+
+def _upgrade_model_missing_columns(engine: Engine) -> None:
+    """通用兜底：模型有、库里没有的列逐一对齐（幂等，放所有专项迁移之后）。
+
+    背景（2026-12-01）：还原库 / 老部署库的表结构落后于模型演进（现场实录：
+    cbjyqzdjb.ycbjyqzlsh 等 7 表 39 列缺失），导入一跑就是 UndefinedColumn。
+    create_all 只建缺表不补缺列，专项迁移又不可能逐列枚举 —— 这条兜底按
+    Base.metadata 把缺列补齐，今后模型加列即使忘了写专项迁移也能自愈。
+
+    - 普通列：按模型类型 ADD COLUMN，一律建成可空（存量表直接加 NOT NULL 会炸）；
+    - index=True 的列补 ix_{table}_{col} 索引（tenant_code / region_code /
+      source_import_batch_id 等，与 create_all 命名一致）；
+    - 自增整型主键列（如还原库 cbjyqz_qzbf 缺 id）：建序列 → 回填存量行 →
+      挂 DEFAULT → SET NOT NULL → 表无主键时补主键约束；
+    - 只补列不删列：库里有、模型没有的列（现场遗留字段）保留不动；
+    - 带外键 / unique 约束的列不自动补，只打 warning 留给专项迁移处理。
+    """
+    # 延迟导入：app.db.base 聚合全部模型模块；模块级导入会与 migrations 的
+    # 加载顺序耦合（bootstrap → migrations → …），函数内导入最稳。
+    from app.db.base import Base
+
+    inspector = inspect(engine)
+    with engine.begin() as connection:
+        for table_name, table in sorted(Base.metadata.tables.items()):
+            if not inspector.has_table(table_name):
+                continue  # 缺表由 create_all 兜
+            existing = _columns_of(connection, table_name)
+            has_pk = bool(inspector.get_pk_constraint(table_name)["constrained_columns"])
+            for column in table.columns:
+                if column.name in existing:
+                    continue
+                if column.foreign_keys:
+                    logger.warning(
+                        "model-missing-columns: %s.%s 带外键，跳过自动补列（需专项迁移）",
+                        table_name,
+                        column.name,
+                    )
+                    continue
+                if column.unique:
+                    logger.warning(
+                        "model-missing-columns: %s.%s 带 unique 约束，跳过自动补列（需专项迁移）",
+                        table_name,
+                        column.name,
+                    )
+                    continue
+                col_type = column.type.compile(dialect=engine.dialect)
+                is_autoinc_pk = (
+                    column.primary_key and column.autoincrement and isinstance(column.type, _Integer)
+                )
+                if is_autoinc_pk:
+                    seq_name = f"{table_name}_{column.name}_seq"
+                    connection.exec_driver_sql(f"CREATE SEQUENCE IF NOT EXISTS {seq_name}")
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table_name} ADD COLUMN {column.name} {col_type}"
+                    )
+                    # 回填存量行（游标顶到 max 之后，只前进不回退）
+                    floor = connection.exec_driver_sql(
+                        f"SELECT coalesce(max({column.name}), 0) FROM {table_name}"
+                    ).scalar() or 0
+                    row = connection.exec_driver_sql(
+                        f"SELECT last_value, is_called FROM {seq_name}"
+                    ).first()
+                    consumed = int(row[0]) if row and row[1] else (int(row[0]) - 1 if row else 0)
+                    if floor > consumed:
+                        connection.exec_driver_sql(f"SELECT setval('{seq_name}', {int(floor)}, true)")
+                    connection.exec_driver_sql(
+                        f"UPDATE {table_name} SET {column.name} = nextval('{seq_name}') "
+                        f"WHERE {column.name} IS NULL"
+                    )
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table_name} ALTER COLUMN {column.name} "
+                        f"SET DEFAULT nextval('{seq_name}')"
+                    )
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table_name} ALTER COLUMN {column.name} SET NOT NULL"
+                    )
+                    if not has_pk:
+                        connection.exec_driver_sql(
+                            f"ALTER TABLE {table_name} ADD PRIMARY KEY ({column.name})"
+                        )
+                else:
+                    default_sql = ""
+                    if column.server_default is not None:
+                        default_sql = (
+                            f" DEFAULT {column.server_default.arg.text}"
+                            if hasattr(column.server_default.arg, "text")
+                            else ""
+                        )
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table_name} ADD COLUMN {column.name} {col_type}{default_sql}"
+                    )
+                if column.index:
+                    connection.exec_driver_sql(
+                        f"CREATE INDEX IF NOT EXISTS ix_{table_name}_{column.name} "
+                        f"ON {table_name}({column.name})"
+                    )
+                logger.info("model-missing-columns: %s.%s 已补齐", table_name, column.name)
+
+
+#: 遗留变体列 → 规范列的数据回填（还原库的旧字段名 → 现模型的规范字段名）。
+#: 只在有旧列、缺新列数据时拷贝，幂等可重复执行；旧列保留不删。
+_LEGACY_VARIANT_COLUMNS = (
+    ("cbjyqzdjb", "ycbjyqzbh", "ycbjyqzlsh"),  # 原承包经营权证编号（旧名 bh → 规范 lsh）
+    ("cbjyqz", "qzsflq", "qzsfly"),  # 权证是否领取（旧拼写 q → 规范 y）
+)
+
+
+def _backfill_legacy_variant_columns(engine: Engine) -> None:
+    """还原库遗留变体列的数据回填到规范列（见 _LEGACY_VARIANT_COLUMNS）。"""
+    with engine.begin() as connection:
+        for table_name, legacy_col, model_col in _LEGACY_VARIANT_COLUMNS:
+            columns = _columns_of(connection, table_name)
+            if not columns or legacy_col not in columns or model_col not in columns:
+                continue
+            connection.exec_driver_sql(
+                f"UPDATE {table_name} SET {model_col} = {legacy_col} "
+                f"WHERE {model_col} IS NULL AND {legacy_col} IS NOT NULL"
+            )
+            logger.info(
+                "legacy-variant-backfill: %s.%s → %s 数据已回填", table_name, legacy_col, model_col
+            )
 
 
 def _upgrade_farmer_portal(engine: Engine) -> None:

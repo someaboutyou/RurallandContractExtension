@@ -362,6 +362,28 @@
               </el-form-item>
             </div>
             <div class="parcel-detail-grid">
+              <!-- 图幅编号是几何派生字段：随图形导入/绘图自动生成；按钮兜底用「地块初始化-图幅编号」同一接口同一算法（2026-12-04） -->
+              <el-form-item label="图幅编号">
+                <div class="image-number-row">
+                  <el-input
+                    :model-value="selectedParcel.image_number || ''"
+                    disabled
+                    placeholder="由地块图形自动生成"
+                  />
+                  <el-button
+                    type="primary"
+                    plain
+                    size="small"
+                    :loading="imageNumberGenerating"
+                    :disabled="imageNumberButtonDisabled"
+                    @click="handleGenerateImageNumber"
+                  >
+                    生成
+                  </el-button>
+                </div>
+              </el-form-item>
+            </div>
+            <div class="parcel-detail-grid">
               <el-form-item label="实测面积（亩）">
                 <!-- scmj 库内口径 ㎡，界面输入/显示亩：显示 ÷666.67、编辑 ×666.67（2026-11-04 统一） -->
                 <el-input-number
@@ -787,6 +809,7 @@ import FarmerLocationDialog from "./FarmerLocationDialog.vue";
 import { useDialogMap } from "../../composables/useDialogMap";
 import { useServerTifLibrary } from "../../composables/useServerTifLibrary";
 import { tifImageryFileUrl } from "../../api/tifImagery";
+import { initializeParcelImageNumbers } from "../../api/survey";
 import { useDictionary } from "../../composables/useDictionary";
 import { useParcelDraftMap } from "../../composables/survey/useParcelDraftMap";
 import { useSplitParcel } from "../../composables/survey/useSplitParcel";
@@ -873,6 +896,45 @@ const addParcelDialog = ref(null);
 const boundaryDialog = ref(null);
 const mapRoot = ref(null);
 const selectedParcel = ref(null);
+
+// --- 图幅编号「生成」按钮 ---
+// 与「地块初始化 → 图幅编号」同一接口、同一算法、同一默认参数（1:2000 / Y-X / 顶点+外接矩形角点）。
+// 仅对已落库且带图形的地块有效；新增待保存的预览行会被服务端 skipped，提示用户先落库。
+const imageNumberGenerating = ref(false);
+const imageNumberButtonDisabled = computed(() => {
+  if (!props.canManage || !selectedParcel.value) return true;
+  // 历史地块整表禁编辑（el-form disabled 不作用于按钮，单独拦）。
+  if (isHistoricalParcel(selectedParcel.value)) return true;
+  return !selectedParcel.value.dkbm || !selectedParcel.value.cbfbm;
+});
+async function handleGenerateImageNumber() {
+  const parcel = selectedParcel.value;
+  if (!parcel?.dkbm || !parcel?.cbfbm) {
+    ElMessage.warning("该地块缺少承包方编码或地块编码，无法生成图幅编号");
+    return;
+  }
+  imageNumberGenerating.value = true;
+  try {
+    const { data } = await initializeParcelImageNumbers({
+      items: [{ cbfbm: parcel.cbfbm, dkbm: parcel.dkbm }],
+      scale: "1:2000",
+      useYX: false,
+      initialAll: false,
+    });
+    const result = data?.data || {};
+    const value = result.images?.[parcel.dkbm];
+    if (value) {
+      parcel.image_number = value;
+      ElMessage.success(`图幅编号已生成：${value}`);
+    } else {
+      ElMessage.warning("该地块无图形或尚未落库，无法生成图幅编号");
+    }
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || "图幅编号生成失败");
+  } finally {
+    imageNumberGenerating.value = false;
+  }
+}
 
 // --- 地图全屏 ---
 // 面板整体 fixed 铺满视口；进出全屏后必须 updateMapSize，否则 OpenLayers 画布尺寸停留在旧容器。
@@ -1621,6 +1683,9 @@ onBeforeUnmount(() => {
 /* 被禁用的按钮不触发鼠标事件，tooltip 的触发区要落在外面这层 span 上。 */
 .boundary-entry-wrap { display: inline-flex; }
 .parcel-detail-grid { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.image-number-row { display: flex; gap: 8px; width: 100%; align-items: center; }
+.image-number-row .el-input { flex: 1 1 auto; min-width: 0; }
+.image-number-row .el-button { flex: 0 0 auto; }
 .parcel-detail :deep(.el-form-item) { display: flex; min-height: 32px; margin-bottom: 8px; align-items: center; }
 .parcel-detail :deep(.el-form-item__label) { display: flex; float: none; width: 104px; justify-content: flex-end; padding: 0 8px 0 0; font-size: 12px; line-height: 32px; text-align: right; white-space: nowrap; }
 .parcel-detail :deep(.el-form-item__content) { flex: 1 1 auto; min-width: 0; margin-left: 0; }

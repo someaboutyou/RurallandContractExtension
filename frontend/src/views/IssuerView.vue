@@ -51,6 +51,7 @@
         v-if="!isDataCenter"
         v-model="activeBatch"
         v-model:collapsed="batchPanelCollapsed"
+        :initial-batch-id="presetBatchId"
       />
 
       <div class="issuer-table-area">
@@ -75,6 +76,24 @@
           <el-table-column prop="address" label="发包方地址" min-width="180" show-overflow-tooltip />
           <el-table-column prop="surveyorName" label="调查员" min-width="85" show-overflow-tooltip />
           <el-table-column prop="surveyDate" label="调查日期" min-width="100" />
+          <!-- assignedToName = 批次任务分派的系统用户（survey_fbf_base.assigned_to_name），
+               与上面"调查员"列（调查表静态字段 fbfdcy）不同源 -->
+          <el-table-column prop="assignedToName" label="分配调查员" min-width="110" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.assignedToName || "-" }}</template>
+          </el-table-column>
+          <el-table-column prop="surveyBatchName" label="调查批次" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-link
+                v-if="row.surveyBatchId"
+                type="primary"
+                :underline="false"
+                @click="openBatchInSurveyCenter(row)"
+              >
+                {{ row.surveyBatchName || `批次#${row.surveyBatchId}` }}
+              </el-link>
+              <span v-else>{{ row.surveyBatchName || "-" }}</span>
+            </template>
+          </el-table-column>
           <el-table-column v-if="canManage" label="操作" fixed="right" min-width="150">
             <template #default="{ row }">
               <div class="table-actions">
@@ -347,7 +366,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { ArrowDown, Loading } from "@element-plus/icons-vue";
 
@@ -383,6 +402,17 @@ const canQualityCheck = computed(() => authStore.hasPermission("contractors.view
 
 const authStore = useAuthStore();
 const canManage = computed(() => authStore.hasPermission("issuers.manage"));
+const router = useRouter();
+
+// ?batchId= 跳转预选（数据中心「调查批次」列点过来）：
+// 建库中心本页按该批次过滤，占位对象由 SurveyBatchPanel 预选逻辑补全。
+const presetBatchId = Number(route.query.batchId) || null;
+
+// 点批次名 → 建库中心「发包方管理」并预选该批次（本页读 ?batchId=）
+function openBatchInSurveyCenter(row) {
+  if (!row?.surveyBatchId) return;
+  router.push({ name: "issuers", query: { batchId: row.surveyBatchId } });
+}
 
 const loading = ref(false);
 const submitting = ref(false);
@@ -874,6 +904,12 @@ onMounted(async () => {
   if (isDataCenter.value) {
     loadData();
     return;
+  }
+  // ?batchId= 跳转预选优先于「记住的批次」：直接按该批次过滤，占位对象
+  // 交给 SurveyBatchPanel 的预选逻辑补全（含 50 条外放宽重拉）。
+  if (presetBatchId) {
+    activeBatch.value = { id: presetBatchId };
+    return; // watch(activeBatch) 会带着 batchId 触发首次加载
   }
   try {
     const { data } = await fetchCurrentSurveyBatch();

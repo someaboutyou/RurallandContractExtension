@@ -111,6 +111,8 @@ const props = defineProps({
   title: { type: String, default: "调查批次" },
   /** 是否收起为窄条。 */
   collapsed: { type: Boolean, default: false },
+  /** ?batchId= 跳转预选：挂载后第一次加载时自动选中该批次（仅一次）。 */
+  initialBatchId: { type: Number, default: null },
 });
 
 const emit = defineEmits(["update:modelValue", "update:collapsed"]);
@@ -182,14 +184,39 @@ async function loadBatches() {
       keyword: keyword.value || undefined,
     });
     batches.value = data.data.items || [];
-    // 已选批次不在最新列表里（被删/无权限）时自动取消选中。
-    if (props.modelValue && !batches.value.some((item) => item.id === props.modelValue.id)) {
+    // ?batchId= 跳转预选（数据中心「调查批次」列点过来）：只在第一次加载时
+    // 生效。父视图此时往往已塞了 { id } 占位，这里补全成完整批次对象；
+    // 本页 50 条找不到就放宽（不带关键词、page_size=200，后端上限 200）再拉。
+    if (initialPending) {
+      initialPending = false;
+      if (props.initialBatchId && props.modelValue?.id !== props.initialBatchId) {
+        let target = batches.value.find((item) => item.id === props.initialBatchId) || null;
+        if (!target) {
+          const retry = await fetchSurveyBatches({ page: 1, page_size: 200 });
+          target = (retry.data.data.items || []).find((item) => item.id === props.initialBatchId) || null;
+          if (target && !batches.value.some((item) => item.id === target.id)) {
+            batches.value = [target, ...batches.value];
+          }
+        }
+        if (target) emit("update:modelValue", target);
+      }
+    }
+    // 已选批次不在最新列表里（被删/无权限）时自动取消选中；
+    // ?batchId= 的 { id } 占位除外——预选逻辑刚负责过它，别在这清掉。
+    if (
+      props.modelValue &&
+      props.modelValue.id !== props.initialBatchId &&
+      !batches.value.some((item) => item.id === props.modelValue.id)
+    ) {
       emit("update:modelValue", null);
     }
   } finally {
     loading.value = false;
   }
 }
+
+// 预选只消费一次：之后用户手动取消选中不应被顶回。
+let initialPending = true;
 
 onMounted(loadBatches);
 

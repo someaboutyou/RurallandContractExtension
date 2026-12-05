@@ -4,8 +4,11 @@ from pathlib import Path
 
 from fastapi import HTTPException, status
 from jinja2 import Environment, TemplateSyntaxError
+from sqlalchemy import func, select
 
 from app.db.session import SessionLocal
+from app.models.print_template_override import PrintTemplateOverride
+from app.models.region import Region
 from app.services import html_docx
 from app.services.contract_template_service import (
     CADASTRAL_MEMBER_MIN_ROWS,
@@ -72,21 +75,21 @@ class ContractTemplateAdminService:
                 "filename": "cadastral_survey.html",
                 "group": "调查表",
                 "flags": {"issuer_only": True},
-                "note": "与承包方 / 承包地块调查表共用同一母版文件（cadastral_survey.html），编辑保存会影响三张表；预览与空白 Word 仅出发包方页。",
+                "note": "与承包方 / 承包地块调查表共用同一母版文件（cadastral_survey.html），编辑保存会影响三张表；预览与空白 Word 仅出发包方页。区域定制请在「地籍调查表模板（全册）」条目下进行。",
             },
             "contractor-survey": {
                 "name": "承包方调查表模板",
                 "filename": "cadastral_survey.html",
                 "group": "调查表",
                 "flags": {"contractor_only": True},
-                "note": "与发包方 / 承包地块调查表共用同一母版文件（cadastral_survey.html），编辑保存会影响三张表；预览与空白 Word 仅出承包方页。",
+                "note": "与发包方 / 承包地块调查表共用同一母版文件（cadastral_survey.html），编辑保存会影响三张表；预览与空白 Word 仅出承包方页。区域定制请在「地籍调查表模板（全册）」条目下进行。",
             },
             "parcel-survey": {
                 "name": "承包地块调查表模板",
                 "filename": "cadastral_survey.html",
                 "group": "调查表",
                 "flags": {"parcel_only": True},
-                "note": "与发包方 / 承包方调查表共用同一母版文件（cadastral_survey.html），编辑保存会影响三张表；预览与空白 Word 仅出地块页。",
+                "note": "与发包方 / 承包方调查表共用同一母版文件（cadastral_survey.html），编辑保存会影响三张表；预览与空白 Word 仅出地块页。区域定制请在「地籍调查表模板（全册）」条目下进行。",
             },
             "land-change-sheet": {"name": "包地变化摸底表模板", "filename": "land_change_sheet.html", "group": "摸底表"},
             "member-change-sheet": {"name": "家庭成员变化摸底表模板", "filename": "member_change_sheet.html", "group": "摸底表"},
@@ -122,7 +125,37 @@ class ContractTemplateAdminService:
     def get_contract_template(self) -> dict:
         return self.get_print_template("contract")
 
-    def get_print_template(self, template_key: str) -> dict:
+    def get_print_template(
+        self, template_key: str,
+        db=None, region_code: str | None = None,
+    ) -> dict:
+        """读模板内容（默认母版文件，或按区域解析出的变体）。
+
+        ``db`` + ``region_code`` 同时给定时走「镇 → 县 → 默认」变体解析，
+        响应带 ``hit``（default/town/county）与命中区域码/名称，供管理页
+        显示「当前命中哪一层」。
+        """
+        if db is not None and region_code:
+            from app.services.print_template_resolver import resolve_print_template
+
+            meta = self._resolve_template_meta(template_key)
+            resolved = resolve_print_template(db, template_key, region_code)
+            hit_region_name = (
+                self._region_name(db, resolved["regionCode"])
+                if resolved.get("regionCode") else None
+            )
+            return {
+                "key": template_key,
+                "title": meta["name"],
+                "name": meta["filename"],
+                "content": resolved["source"],
+                "updatedAt": None,
+                "size": len(resolved["source"].encode("utf-8")),
+                "hit": resolved["hit"],
+                "hitRegionCode": resolved.get("regionCode"),
+                "hitRegionName": hit_region_name,
+            }
+
         meta, path = self._resolve_print_template_path(template_key)
         stat = path.stat()
         return {
@@ -149,27 +182,44 @@ class ContractTemplateAdminService:
     def preview_print_template(self, template_key: str, content: str) -> dict:
         meta = self._resolve_template_meta(template_key)
         self._validate_template(content)
+        return {"renderedHtml": self._render_sample(meta, content)}
+
+    def _render_sample(self, meta: dict, content: str) -> str:
+        """用样例上下文试渲染（保存变体前的必经校验，拦截漏写变量）。
+
+        条目私有样例（公示表 / 公告表）：键与主上下文撞名，只按条目注入，
+        不进 `_sample_context` 全局合并（2026-11-29 撞名事故）。
+        调查表三兄弟共用母版：条目 flags 决定预览只出对应页。
+        """
         context = self._sample_context()
-        # 条目私有样例（公示表 / 公告表）：键与主上下文撞名，只按条目注入，
-        # 不进 `_sample_context` 全局合并（2026-11-29 撞名事故）。
         sample_extra = meta.get("sample_extra")
         if sample_extra:
             context.update(sample_extra())
-        # 调查表三兄弟共用母版：条目 flags 决定预览只出对应页（发包方/承包方/地块）。
         context.update(meta.get("flags") or {})
         try:
-            rendered = Environment(autoescape=False).from_string(content).render(**context)
+            return Environment(autoescape=False).from_string(content).render(**context)
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"模板渲染失败：{exc}",
             ) from exc
-        return {"renderedHtml": rendered}
 
     # ── 空白 Word 下载（2026-11-06 统一设计） ─────────────────────────────
 
-    def list_print_templates(self) -> list[dict]:
-        """模板管理页左侧清单：registry 顺序即展示顺序，文件缺失标 available=False。"""
+    def list_print_templates(self, db=None) -> list[dict]:
+        """模板管理页左侧清单：registry 顺序即展示顺序，文件缺失标 available=False。
+
+        ``db`` 给定时附带每个 key 的区域变体数（管理页展示「已定制 N 个区域」）。
+        """
+        override_counts: dict[str, int] = {}
+        if db is not None:
+            rows = db.execute(
+                select(
+                    PrintTemplateOverride.template_key,
+                    func.count().label("cnt"),
+                ).group_by(PrintTemplateOverride.template_key)
+            ).all()
+            override_counts = {row.template_key: row.cnt for row in rows}
         items = []
         for key, meta in self.template_registry.items():
             path = self.template_dir / meta["filename"]
@@ -186,19 +236,32 @@ class ContractTemplateAdminService:
                 ),
                 "size": stat.st_size if stat else 0,
                 "available": available,
+                "overrideCount": override_counts.get(key, 0),
+                # 调查表三兄弟：共用母版，业务按全册条目解析变体，单表条目禁定制。
+                "sharedMaster": bool(meta.get("flags")),
             })
         return items
 
     def render_blank_word(
-        self, template_key: str, extra_context: dict | None = None
+        self, template_key: str, extra_context: dict | None = None,
+        db=None, region_code: str | None = None,
     ) -> bytes:
         """渲染模板（空白上下文）并转写成 .docx —— 「无内容数据的 Word」。
 
         - 声明书 / 申请书类母版不含数据变量，渲染结果即原 .dot 的空白文书；
         - 数据类母版用 `_blank_context()`（字段全空、列表为空、调查表给一个
-          空白 packet 撑出表框），得到的 Word 只有版式没有业务数据。
+          空白 packet 撑出表框），得到的 Word 只有版式没有业务数据；
+        - ``db`` + ``region_code`` 给定时按区域变体链解析母版源文本。
         """
-        meta, path = self._resolve_print_template_path(template_key)
+        meta = self._resolve_template_meta(template_key)
+        if db is not None and region_code:
+            from app.services.print_template_resolver import resolve_print_template
+
+            resolved = resolve_print_template(db, template_key, region_code)
+            source = resolved["source"]
+        else:
+            _, path = self._resolve_print_template_path(template_key)
+            source = path.read_text(encoding="utf-8")
         context = self._blank_context()
         # 条目私有样例（公示表 / 公告表）同样空白化后注入，保持键齐全。
         sample_extra = meta.get("sample_extra")
@@ -211,7 +274,7 @@ class ContractTemplateAdminService:
         try:
             rendered = (
                 Environment(autoescape=False)
-                .from_string(path.read_text(encoding="utf-8"))
+                .from_string(source)
                 .render(**context)
             )
         except Exception as exc:
@@ -220,6 +283,173 @@ class ContractTemplateAdminService:
                 detail=f"空白模板渲染失败：{exc}",
             ) from exc
         return html_docx.build_docx(rendered)
+
+    # ── 区域变体 CRUD（2026-12-02 模板多元化） ─────────────────────────────
+
+    def _region_name(self, db, code: str | None) -> str | None:
+        if not code:
+            return None
+        row = db.scalar(
+            select(Region).where(Region.code == code).execution_options(skip_tenant_scope=True)
+        )
+        return row.name if row else None
+
+    def _require_region(self, db, region_code: str) -> Region:
+        """变体只允许挂县级 / 镇级区域，且必须在 regions 表真实存在。"""
+        row = db.scalar(
+            select(Region)
+            .where(Region.code == (region_code or "").strip())
+            .execution_options(skip_tenant_scope=True)
+        )
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"区域 {region_code} 不存在，无法保存模板变体",
+            )
+        if row.level not in ("county", "town"):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="模板变体仅支持县级 / 镇级定制（村级及以下沿用上级模板）",
+            )
+        return row
+
+    def list_print_template_overrides(self, db) -> list[dict]:
+        """全部区域变体清单（管理页展示「哪些模板在哪些区域定制过」）。"""
+        rows = db.scalars(select(PrintTemplateOverride)).all()
+        region_names = {
+            row.code: row.name
+            for row in db.scalars(select(Region)).all()
+        }
+        items = []
+        for row in rows:
+            meta = self.template_registry.get(row.template_key)
+            if meta is None:
+                # registry 已删掉的 key：列出来便于清理，但标 unavailable。
+                items.append({
+                    "key": row.template_key,
+                    "title": f"{row.template_key}（模板已下线）",
+                    "regionCode": row.region_code,
+                    "regionName": region_names.get(row.region_code, ""),
+                    "level": "county" if len(row.region_code) == 6 else "town",
+                    "updatedAt": datetime.fromtimestamp(0).isoformat(),
+                    "updatedBy": row.updated_by,
+                    "size": len(row.content.encode("utf-8")),
+                })
+                continue
+            level = "county" if len(row.region_code) == 6 else "town"
+            updated_at = row.updated_at.isoformat() if row.updated_at else None
+            items.append({
+                "key": row.template_key,
+                "title": meta["name"],
+                "regionCode": row.region_code,
+                "regionName": region_names.get(row.region_code, ""),
+                "level": level,
+                "updatedAt": updated_at,
+                "updatedBy": row.updated_by,
+                "size": len(row.content.encode("utf-8")),
+            })
+        return items
+
+    def get_print_template_override(
+        self, db, template_key: str, region_code: str
+    ) -> dict | None:
+        """读取单个变体（未定制返回 None，调用方回落默认母版）。"""
+        self._resolve_template_meta(template_key)
+        row = db.scalar(
+            select(PrintTemplateOverride).where(
+                PrintTemplateOverride.template_key == template_key,
+                PrintTemplateOverride.region_code == (region_code or "").strip(),
+            )
+        )
+        if row is None:
+            return None
+        return {
+            "key": row.template_key,
+            "regionCode": row.region_code,
+            "regionName": self._region_name(db, row.region_code),
+            "content": row.content,
+            "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
+            "updatedBy": row.updated_by,
+        }
+
+    def save_print_template_override(
+        self, db, template_key: str, region_code: str, content: str,
+        updated_by: str | None = None,
+    ) -> dict:
+        """保存（新建或覆盖）区域变体。
+
+        保存前双重校验：Jinja 语法（`_validate_template`）+ 样例上下文试渲染
+        （`_render_sample`，拦截变体漏写变量 —— 未定义属性报 422、
+        `{% for %}` 静默少列的坑都在这一步拦住）。
+
+        ⛔ 调查表三兄弟（issuer-survey / contractor-survey / parcel-survey）
+        **禁止存区域变体**：三张表共用同一母版文件，业务打印永远整册渲染、
+        按「无 flags 的全册条目」（cadastral-survey）解析变体 —— 单表条目的
+        变体是死变体（存了不生效）。要定制调查表请改 cadastral-survey 条目。
+        """
+        meta = self._resolve_template_meta(template_key)
+        if meta.get("flags"):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "该条目与另外两张调查表共用同一母版文件，业务打印按"
+                    "「地籍调查表模板（全册）」条目解析模板，此处保存的区域定制"
+                    "不会生效。请在地籍调查表模板（全册）条目下定制。"
+                ),
+            )
+        region = self._require_region(db, region_code)
+        self._validate_template(content)
+        self._render_sample(meta, content)
+
+        code = region.code
+        row = db.scalar(
+            select(PrintTemplateOverride).where(
+                PrintTemplateOverride.template_key == template_key,
+                PrintTemplateOverride.region_code == code,
+            )
+        )
+        if row is None:
+            row = PrintTemplateOverride(
+                template_key=template_key,
+                region_code=code,
+                content=content,
+                updated_by=updated_by,
+            )
+            db.add(row)
+        else:
+            row.content = content
+            row.updated_by = updated_by
+        db.commit()
+        return {
+            "key": template_key,
+            "regionCode": code,
+            "regionName": region.name,
+            "content": content,
+            "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
+            "updatedBy": row.updated_by,
+        }
+
+    def delete_print_template_override(
+        self, db, template_key: str, region_code: str
+    ) -> dict:
+        """删除变体（该区域回落上级/默认母版）。不存在时 404。"""
+        self._resolve_template_meta(template_key)
+        code = (region_code or "").strip()
+        row = db.scalar(
+            select(PrintTemplateOverride).where(
+                PrintTemplateOverride.template_key == template_key,
+                PrintTemplateOverride.region_code == code,
+            )
+        )
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="该区域未定制此模板",
+            )
+        name = self._region_name(db, code)
+        db.delete(row)
+        db.commit()
+        return {"key": template_key, "regionCode": code, "regionName": name}
 
     def render_farmer_poster_word(self, qr_data_url: str, portal_url: str) -> bytes:
         """农户扫码海报 Word 版（/survey-templates 页「下载 Word」）。
@@ -417,6 +647,14 @@ class ContractTemplateAdminService:
             "survey_org": _survey_org_setting(),
             "member_min_rows": CADASTRAL_MEMBER_MIN_ROWS,
             "points_per_page": CADASTRAL_POINTS_PER_PAGE,
+            # 「地籍调查表模板（全册）」预览要与打印按钮同口径：界址点坐标成果表
+            # 受模板内 {% if include_point_sheets %} 控制，生产打印路径显式传
+            # True（contract_template_service._render_cadastral_html）。样例上下文
+            # 不带此键时预览为未定义→假，全册预览缺成果表（2026-12-03 用户报）。
+            # ⛔ 空白 Word 走 _blank_value（布尔→False）不受影响；也不能把该键放进
+            # registry 的 flags——sharedMaster=bool(flags) 会把全册条目标成共享
+            # 母版，切条目时清空适用范围，破坏区域变体流程。
+            "include_point_sheets": True,
             "packets": [_sample_cadastral_packet(parcels, family_members)],
             # ── 集体/单户登记申请书预览样例（值一律脱敏，禁止真实个人信息） ──
             "county_name": "××县",

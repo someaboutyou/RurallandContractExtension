@@ -144,7 +144,9 @@ const routes = [
   {
     path: "/",
     component: AppLayout,
-    redirect: "/gis",
+    // 默认落「调查批次管理」：/gis 一张图会并发拉 WMTS 图层与地块要素，登录即进会把
+    // 请求压力堆在入口上（2026-12-04 改，原先默认 /gis）。
+    redirect: "/surveys",
     meta: { requiresAuth: true },
     children: appChildren,
   },
@@ -192,11 +194,11 @@ router.beforeEach(async (to) => {
 
   // ★ 原生壳入口分流（2026-09-22 补，用户实测发现）。
   //
-  // APK 启动时 WebView 落在 `/`，会被下面的 PC 路由接走（`/` → `/gis` → 未登录 → `/login`），
+  // APK 启动时 WebView 落在 `/`，会被下面的 PC 路由接走（`/` → `/surveys` → 未登录 → `/login`），
   // 于是手机屏幕上出现的是 **PC 版登录页**：布局不适配，而且**找不到移动端才有的
   // 「后端地址」入口**（外业人员第一件事就是配服务器地址，这样等于功能不可见）。
   //
-  // ⚠️ `/` 在路由表里配了 `redirect: "/gis"`，重定向先于守卫解析完成，
+  // ⚠️ `/` 在路由表里配了 `redirect: "/surveys"`，重定向先于守卫解析完成，
   // 所以守卫收到的 `to.path` 是 `/gis`，判据必须同时看 `to.redirectedFrom`。
   //
   // ⛔ 但**必须排除「已经在移动端区域」的目标**，否则会无限重定向：

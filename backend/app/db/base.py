@@ -5,6 +5,7 @@ from app.models.dictionary import DictionaryItem
 from app.models.farmer_portal import FarmerCorrection, FarmerPortalLog
 from app.models.fbf import Fbf
 from app.models.issuer import Issuer
+from app.models.license_clock import LicenseClockWatermark
 from app.models.map_layer import MapLayer
 from app.models.nyt2539 import (
     Cbjyqz,
@@ -24,6 +25,7 @@ from app.models.nyt2539 import (
     Zjqy,
 )
 from app.models.permission import Permission
+from app.models.print_template_override import PrintTemplateOverride
 from app.models.region import Region
 from app.models.request_attachment_template import RequestAttachmentTemplate
 from app.models.request_case import RequestCase
@@ -69,6 +71,7 @@ __all__ = [
     "User",
     "UserRegionPermission",
     "Issuer",
+    "LicenseClockWatermark",
     "MapLayer",
     "Cbjyqz",
     "CbjyqzQzbf",
@@ -117,4 +120,5 @@ __all__ = [
     "SurveyAttachment",
     "FarmerCorrection",
     "FarmerPortalLog",
+    "PrintTemplateOverride",
 ]

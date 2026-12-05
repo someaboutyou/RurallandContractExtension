@@ -1842,6 +1842,8 @@ def _build_selected_sketch_html(
 
     contractor_name = (getattr(contractor, "cbfmc", "") or "") if contractor else ""
     html = contract_template_service.render_plot_sketch_map(
+        db,
+        region_code=cbfbm,
         contractor_name=contractor_name,
         contractor_code=cbfbm,
         total_plots=len(parcels),
@@ -2021,6 +2023,8 @@ def get_survey_plot_sketch_map(
 
     total_area = sum(_parcel_area_mu(parcel) for parcel in parcels)
     rendered = contract_template_service.render_plot_sketch_map(
+        db,
+        region_code=cbfbm,
         contractor_name=result.get("name") or result.get("cbfmc") or "",
         contractor_code=cbfbm,
         total_plots=len(parcels),

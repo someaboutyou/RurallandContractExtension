@@ -7,7 +7,6 @@
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.license import license_validator
 from app.services.data_access_service import data_access_service
 
 
@@ -17,27 +16,41 @@ class LandParcelRepository:
     def _scope_conditions(self, current_user=None, alias: str = "") -> tuple[str, dict]:
         """构造区域过滤 SQL 片段与绑定参数。
 
-        第一层是系统授权区域（授权文件里的 region_code），任何情况都必须生效；
+        第一层是系统授权区域（授权文件里的区域码列表，2026-12-05 方案 B 支持多
+        区域授权——任一授权码前缀命中即纳入），任何情况都必须生效；
         第二层在调用方传入 current_user 时叠加其数据权限。
 
         `alias` 用于多表查询时限定列归属（例如 "dk" 生成 dk.region_code）。
         返回的片段以 " AND " 开头，可直接拼在 WHERE 之后。
         """
-        authorized = data_access_service.normalize_region_code(
-            license_validator.get_authorized_region_code()
-        )
-        if not authorized:
+        authorized_list = data_access_service.get_system_region_codes()
+        if not authorized_list:
             return " AND 1=0", {}
 
         prefix = f"{alias}." if alias else ""
-        clauses = [
-            f"{prefix}tenant_code = :scope_tenant_code",
-            f"{prefix}region_code LIKE :scope_region_pattern",
-        ]
-        params: dict = {
-            "scope_tenant_code": authorized[:6],
-            "scope_region_pattern": f"{authorized}%",
-        }
+        clauses: list[str] = []
+        params: dict = {}
+
+        tenants = sorted({code[:6] for code in authorized_list})
+        if len(tenants) == 1:
+            clauses.append(f"{prefix}tenant_code = :scope_tenant_code")
+            params["scope_tenant_code"] = tenants[0]
+        else:
+            tenant_placeholders = []
+            for index, tenant in enumerate(tenants):
+                key = f"scope_tenant_{index}"
+                params[key] = tenant
+                tenant_placeholders.append(f":{key}")
+            clauses.append(
+                f"{prefix}tenant_code IN ({', '.join(tenant_placeholders)})"
+            )
+
+        pattern_clauses = []
+        for index, code in enumerate(authorized_list):
+            key = f"scope_region_{index}"
+            params[key] = f"{code}%"
+            pattern_clauses.append(f"{prefix}region_code LIKE :{key}")
+        clauses.append("(" + " OR ".join(pattern_clauses) + ")")
 
         if current_user is not None and getattr(current_user.role, "data_scope", None) != "all":
             permissions = data_access_service.get_region_permissions(current_user)

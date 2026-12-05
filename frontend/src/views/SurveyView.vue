@@ -210,7 +210,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { CircleCheck, Download, Plus, Search } from "@element-plus/icons-vue";
 
@@ -231,6 +231,7 @@ import { fetchRegionTree } from "../api/region";
 import { useAuthStore } from "../stores/auth";
 
 const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 const canManage = computed(() => authStore.hasPermission("contractors.manage"));
 
@@ -357,21 +358,37 @@ function applyDefaultRegionFilter() {
   if (selected) { activeRegionId.value = selected.id; activeRegionCode.value = selected.code; activeRegionLabel.value = selected.fullName; }
 }
 
-async function loadRegionTree() {
+async function loadRegionTree(skipDefaultFilter = false) {
   const { data } = await fetchRegionTree();
   regionTree.value = data.data;
-  applyDefaultRegionFilter();
+  // 带 ?batchId= 跳转进来时不套默认区域过滤：目标批次可能不在默认区域里，
+  // 套上就搜不到、预选会落空。
+  if (!skipDefaultFilter) applyDefaultRegionFilter();
 }
 
 // ---- Batch operations ----
-async function loadBatches() {
+async function loadBatches(presetBatchId = null) {
   batchLoading.value = true;
   try {
     const regionCode = mineOnlyBatches.value ? undefined : activeRegionCode.value || undefined;
     const { data } = await fetchSurveyBatches({ page: 1, page_size: 50, keyword: batchKeyword.value || undefined, regionCode, assigneeId: batchAssigneeId.value || undefined, mineOnly: mineOnlyBatches.value ? 1 : undefined });
     batches.value = data.data.items;
+    // 跳转预选（?batchId=xxx，数据中心「调查批次」列点过来）：
+    // 首页 50 条里找不到就放宽条件（不带区域/关键词）再拉一次；
+    // 仍找不到（无权限/已删）则回落默认选中行为。
+    let presetTarget = null;
+    if (presetBatchId) {
+      presetTarget = batches.value.find((item) => item.id === presetBatchId) || null;
+      if (!presetTarget) {
+        const retry = await fetchSurveyBatches({ page: 1, page_size: 200 });
+        presetTarget = (retry.data.data.items || []).find((item) => item.id === presetBatchId) || null;
+        if (presetTarget && !batches.value.some((item) => item.id === presetTarget.id)) {
+          batches.value = [presetTarget, ...batches.value];
+        }
+      }
+    }
     const previousBatchId = activeBatch.value?.id;
-    activeBatch.value = filteredBatches.value.find((item) => item.id === previousBatchId) || filteredBatches.value[0] || null;
+    activeBatch.value = presetTarget || filteredBatches.value.find((item) => item.id === previousBatchId) || filteredBatches.value[0] || null;
     selectedIssuerRows.value = [];
     await loadBatchDetail();
   } finally { batchLoading.value = false; }
@@ -492,9 +509,11 @@ async function handleExportResults() {
 }
 
 onMounted(async () => {
-  await loadRegionTree();
+  // 支持 ?batchId= 直接落到某个批次（数据中心承包方/发包方列表的批次列跳转入口）。
+  const presetBatchId = Number(route.query.batchId) || null;
+  await loadRegionTree(!!presetBatchId);
   await loadAssigneeOptions();
-  await loadBatches();
+  await loadBatches(presetBatchId);
 });
 </script>
 

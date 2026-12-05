@@ -17,7 +17,7 @@ from urllib.request import urlopen
 
 BG, PANEL, BORDER = '#0c1015', '#171c24', '#29313e'
 TEXT, MUTED, BLUE = '#eef2f8', '#929dad', '#3478f6'
-APP_VERSION = 'v2026.11.24-2'  # 构建版本号：打包时间变更时同步修改，用于核对 exe 是否为最新构建
+APP_VERSION = 'v2026.12.02-1'  # 构建版本号：打包时间变更时同步修改，用于核对 exe 是否为最新构建
 
 
 def project_root():
@@ -37,8 +37,8 @@ class App:
         self.tif_running = False
         self.url = 'http://127.0.0.1:8000/login'
         root.title('系统控制中心 | Ruralland Contract Extension')
-        root.geometry('1180x760')
-        root.minsize(960, 640)
+        root.geometry('1180x880')
+        root.minsize(960, 700)
         root.configure(bg=BG)
         root.protocol('WM_DELETE_WINDOW', self.close)
         assets = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'UI'
@@ -71,6 +71,52 @@ class App:
         self.button(actions, '自检', self.check, side='right')
         self.address = self.label(controls, '● 未启动', 11, fg=MUTED)
         self.address.pack(anchor='w', padx=20, pady=(0, 20))
+        # ── 内网穿透 (frp) 面板 ─────────────────────────────────────
+        # 部署机常在内网、没有公网静态 IP：frpc（runtime\windows\frp）把本地
+        # 后端端口映射到公网 frps 服务器，互联网用户经 公网IP:公网访问端口
+        # 访问系统 / 下载 APK。保存配置写 frpc.toml，并同步字典 app_download
+        # （ip/port/path）——PC 端二维码、农户门户地址随之生效。
+        self.frpc_proc, self.frp_running, self.frp_sync_pending = None, None, None
+        frp = self.frame(root)
+        frp.pack(fill='x', padx=26, pady=(18, 0))
+        frp_head = self.frame(frp)
+        frp_head.pack(fill='x', padx=20, pady=(14, 0))
+        self.label(frp_head, '内网穿透 (frp)', 14, True).pack(side='left', padx=(0, 12))
+        self.frp_state = self.label(frp_head, '● 检测中', 11, fg=MUTED)
+        self.frp_state.pack(side='left')
+        self.frp_note = self.label(frp_head, '', 10, fg=MUTED)
+        self.frp_note.pack(side='right')
+        self.line(frp)
+        frp_grid = self.frame(frp)
+        frp_grid.pack(fill='x', padx=20, pady=(12, 0))
+        self.frp_vars = {}
+        for col, (title, key, placeholder) in enumerate([
+                ('公网服务器 IP / 域名（frps 所在机器）', 'frp_server', '如 118.89.152.254'),
+                ('服务器端口', 'frp_server_port', '7003'),
+                ('鉴权 Token', 'frp_token', '与服务端 frps.toml 一致'),
+                ('本地端口', 'frp_local_port', '8000'),
+                ('公网访问端口 (remotePort)', 'frp_remote_port', '18000'),
+                ('APK 下载路径', 'frp_apk_path', '/downloads/rural.apk')]):
+            cell = self.frame(frp_grid)
+            cell.grid(row=0, column=col, sticky='ew', padx=(0 if col == 0 else 14, 0))
+            frp_grid.columnconfigure(col, weight=1)
+            self.label(cell, title, 10, fg=MUTED).pack(anchor='w', pady=(0, 4))
+            var = tk.StringVar(value=placeholder)
+            tk.Entry(cell, textvariable=var, font=('Microsoft YaHei UI', 10), relief='flat', bd=0,
+                     highlightthickness=1, highlightbackground=BORDER, highlightcolor=BLUE,
+                     bg=BG, fg=TEXT, insertbackground=TEXT).pack(fill='x', ipady=5)
+            var.trace_add('write', lambda *_: self.update_frp_url())
+            self.frp_vars[key] = var
+        frp_actions = self.frame(frp)
+        frp_actions.pack(fill='x', padx=20, pady=(14, 16))
+        self.frp_save_btn = self.button(frp_actions, '✔  保存配置', self.save_frp, BLUE)
+        self.frp_start_btn = self.button(frp_actions, '▶  启动 frp', self.start_frp)
+        self.frp_stop_btn = self.button(frp_actions, '■  停止 frp', self.stop_frp)
+        self.frp_url = self.label(frp_actions, '', 10, fg=MUTED)
+        self.frp_url.pack(side='left', padx=(14, 0))
+        self.load_frp_config()
+        threading.Thread(target=self.prefill_apk_path, daemon=True).start()
+        threading.Thread(target=self.frp_watch, daemon=True).start()
         stats = self.frame(root, BG)
         stats.pack(fill='x', padx=26, pady=18)
         self.values = []
@@ -281,6 +327,310 @@ class App:
                 self.events.put(('tif_publish_failed', str(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    # ── 内网穿透 (frp) 管理 ─────────────────────────────────────
+    # frpc.exe 随包分发在 runtime\windows\frp；frps.exe 是公网 VPS 侧的
+    # 服务端（不归本机管，仅供需要时拷走部署）。启动器职责：编辑 frpc.toml
+    # 的关键字段、启停 frpc、把「公网IP:公网端口 + APK路径」同步进字典
+    # app_download（二维码 / 农户门户地址源，PSQL 直写，密码取 runtime.env）。
+
+    def frp_dir(self):
+        return self.home / 'runtime' / 'windows' / 'frp'
+
+    @staticmethod
+    def parse_frpc_toml(text):
+        """从 frpc.toml 抽取面板字段；解析不到返回空串（由表单默认值兜底）。"""
+        def grab(pattern):
+            match = re.search(pattern, text, re.MULTILINE)
+            return match.group(1).strip() if match else ''
+        return {
+            'frp_server': grab(r'^\s*serverAddr\s*=\s*["\']([^"\']*)["\']'),
+            'frp_server_port': grab(r'^\s*serverPort\s*=\s*(\d+)'),
+            'frp_token': grab(r'^\s*auth\.token\s*=\s*["\']([^"\']*)["\']'),
+            'frp_local_port': grab(r'^\s*localPort\s*=\s*(\d+)'),
+            'frp_remote_port': grab(r'^\s*remotePort\s*=\s*(\d+)'),
+        }
+
+    def load_frp_config(self):
+        """启动时读 frpc.toml 回填表单；frpc.exe 缺失时面板降级为提示。"""
+        toml = self.frp_dir() / 'frpc.toml'
+        values = self.parse_frpc_toml(toml.read_text(encoding='utf-8-sig')) if toml.is_file() else {}
+        defaults = {'frp_server': '', 'frp_server_port': '7003', 'frp_token': '',
+                    'frp_local_port': '8000', 'frp_remote_port': '18000', 'frp_apk_path': '/downloads/rural.apk'}
+        for key, var in self.frp_vars.items():
+            var.set(values.get(key) or defaults.get(key, ''))
+        if not (self.frp_dir() / 'frpc.exe').is_file():
+            for button in (self.frp_save_btn, self.frp_start_btn, self.frp_stop_btn):
+                button.config(state='disabled')
+            self.frp_note.config(text='未随包安装 frp（runtime\\windows\\frp 缺失）')
+        self.update_frp_url()
+
+    def update_frp_url(self):
+        ip = self.frp_vars['frp_server'].get().strip()
+        remote = self.frp_vars['frp_remote_port'].get().strip()
+        path = self.frp_vars['frp_apk_path'].get().strip()
+        if not ip or not remote:
+            self.frp_url.config(text='')
+            return
+        self.frp_url.config(text=f'系统入口 http://{ip}:{remote}/login    APK 下载 http://{ip}:{remote}{path}')
+
+    def frp_config_valid(self, values, allow_empty_ip):
+        """校验表单；非法时弹窗提示并返回 None，合法返回 (ip, sport, lport, rport)。"""
+        titles = {'frp_server_port': '服务器端口', 'frp_local_port': '本地端口', 'frp_remote_port': '公网访问端口'}
+        for key, title in titles.items():
+            port = values[key]
+            if not port.isdigit() or not 1 <= int(port) <= 65535:
+                messagebox.showwarning('frp 配置', f'{title}必须是 1-65535 的数字，当前：{port or "（空）"}')
+                return None
+        if re.search(r'["\'\\]', values['frp_token']):
+            messagebox.showwarning('frp 配置', 'Token 不能包含引号或反斜杠。')
+            return None
+        ip = values['frp_server']
+        if not ip:
+            if allow_empty_ip:
+                return '', int(values['frp_server_port']), int(values['frp_local_port']), int(values['frp_remote_port'])
+            messagebox.showwarning('frp 配置', '请填写公网服务器 IP / 域名（frps 所在机器）。')
+            return None
+        if not re.match(r'^[A-Za-z0-9.\-_]+$', ip):
+            messagebox.showwarning('frp 配置', '公网服务器 IP / 域名格式不正确。')
+            return None
+        return ip, int(values['frp_server_port']), int(values['frp_local_port']), int(values['frp_remote_port'])
+
+    def save_frp(self):
+        values = {key: var.get().strip() for key, var in self.frp_vars.items()}
+        parsed = self.frp_config_valid(values, allow_empty_ip=True)
+        if parsed is None:
+            return
+        ip, sport, lport, rport = parsed
+        if not ip and not messagebox.askyesno(
+                'frp 配置', '公网服务器 IP 为空：配置将只保存端口，frp 不会自启、字典也不同步。继续？'):
+            return
+        token = values['frp_token']
+        lines = [
+            '# 由 RurallandLauncher「保存配置」生成；手工修改后重启 frpc 生效。',
+            f'serverAddr = "{ip}"',
+            f'serverPort = {sport}',
+            '',
+            'auth.method = "token"',
+            f'auth.token = "{token}"',
+            '',
+            '[[proxies]]',
+            # 代理名带 remotePort：同一台 frps 上多套部署各占一个 remotePort，
+            # 名字跟着走天然不撞（撞名会导致后注册的代理被 frps 拒绝）。
+            f'name = "web-{rport}"',
+            'type = "tcp"',
+            'localIP = "127.0.0.1"',
+            f'localPort = {lport}',
+            f'remotePort = {rport}',
+            '',
+        ]
+        toml = self.frp_dir() / 'frpc.toml'
+        try:
+            toml.write_text('\n'.join(lines), encoding='utf-8')
+        except OSError as exc:
+            messagebox.showerror('frp 配置', '写入 frpc.toml 失败：' + str(exc))
+            return
+        self.out(f'frp 配置已保存：{toml}')
+        self.update_frp_url()
+        if ip:
+            # 同步字典 app_download（DB 没起会失败并挂起，系统启动后自动重试）
+            threading.Thread(target=self.sync_app_download_worker,
+                             args=(ip, str(rport), values['frp_apk_path']), daemon=True).start()
+        if self.frp_running:
+            self.out('frpc 正在运行，正在按新配置重启...')
+            self.stop_frp(silent=True)
+            self.start_frp()
+        else:
+            self.out('配置未生效：点击「启动 frp」，或配置了公网 IP 后随「启动系统」自动拉起。')
+
+    def sync_app_download_worker(self, ip, port, path):
+        sql = self.build_app_download_sql(ip, port, path)
+        if sql is None:
+            self.events.put(('frp_synced', '未填写公网 IP，跳过字典同步'))
+            return
+        ok, detail = self.run_psql(sql)
+        if ok:
+            self.events.put(('frp_synced', None))
+        else:
+            self.frp_sync_pending = (ip, port, path)
+            self.events.put(('frp_sync_failed', detail))
+
+    def retry_sync_worker(self, ip, port, path):
+        """系统启动成功后重试挂起的字典同步（DB 已就绪，一般一次成功）。"""
+        sql = self.build_app_download_sql(ip, port, path)
+        if sql is None:
+            self.frp_sync_pending = None
+            return
+        ok, detail = self.run_psql(sql)
+        if ok:
+            self.frp_sync_pending = None
+            self.events.put(('frp_synced', None))
+        else:
+            self.events.put(('frp_sync_retry_failed', detail))
+
+    @staticmethod
+    def build_app_download_sql(ip, port, path):
+        """字典 app_download 的 upsert：先 UPDATE 再补缺 INSERT（对齐 seed 口径，不覆盖空值以外的键）。"""
+        def literal(value):
+            return "'" + value.replace("'", "''") + "'"
+
+        items = [('ip', ip, 0, '外网下载服务器的 IP 或域名。例：221.226.214.70'),
+                 ('port', port, 1, '外网下载端口，留空按默认 80。例：8090')]
+        if path:
+            items.append(('path', path, 2, '下载路径（URL 中 IP:端口 后面的部分）。安装包放 backend\\storage\\app-downloads\\ 下，填 /downloads/<文件名>，例：/downloads/rural.apk'))
+        statements = []
+        for key, value, sort, remark in items:
+            if not value:
+                continue
+            statements.append(
+                f"UPDATE dictionary_items SET item_name = {literal(value)}, enabled = TRUE "
+                f"WHERE dict_type = 'app_download' AND item_value = '{key}';\n"
+                "INSERT INTO dictionary_items (dict_type, dict_name, item_value, item_name, sort_order, enabled, remark) "
+                f"SELECT 'app_download', '手机App下载地址（外网）', '{key}', {literal(value)}, {sort}, TRUE, {literal(remark)} "
+                f"WHERE NOT EXISTS (SELECT 1 FROM dictionary_items WHERE dict_type = 'app_download' AND item_value = '{key}');")
+        return '\n'.join(statements) or None
+
+    def db_connect_args(self):
+        """从 runtime\.state\runtime.env 读 DB 连接参数（start-all/init 写入）。"""
+        env = {}
+        path = self.home / 'runtime' / '.state' / 'runtime.env'
+        if path.is_file():
+            for line in path.read_text(encoding='utf-8-sig').splitlines():
+                line = line.strip()
+                if line and not line.startswith('#') and '=' in line:
+                    key, _, value = line.partition('=')
+                    env[key.strip()] = value.strip()
+        return {'host': env.get('DATABASE_HOST', '127.0.0.1'), 'port': env.get('DATABASE_PORT', '15432'),
+                'name': env.get('DATABASE_NAME', 'erlunyanbao'),
+                'user': env.get('DATABASE_USER', 'RurallandContractExtension'),
+                'password': env.get('DATABASE_PASSWORD', '')}
+
+    def run_psql(self, sql):
+        """随包 psql 执行 SQL；返回 (ok, 输出或失败原因)。DB 未启动等静默为失败。
+
+        SQL 走 stdin 且显式 PGCLIENTENCODING=UTF8：-c 命令行参数在中文
+        Windows 上会被按本地代码页（GBK）转字节，含中文 remark 的 upsert
+        会报 invalid byte sequence for encoding "UTF8"（e2e 实锤）。
+        """
+        psql = self.home / 'runtime' / 'windows' / 'postgresql' / 'bin' / 'psql.exe'
+        if not psql.is_file():
+            return False, '未找到 psql：runtime\\windows\\postgresql\\bin\\psql.exe'
+        db = self.db_connect_args()
+        env = {**os.environ, 'PGPASSWORD': db['password'], 'PGCONNECT_TIMEOUT': '3', 'PGCLIENTENCODING': 'UTF8'}
+        try:
+            result = subprocess.run(
+                [str(psql), '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-h', db['host'],
+                 '-p', db['port'], '-U', db['user'], '-d', db['name'], '-f', '-'],
+                input=sql.encode('utf-8'), capture_output=True,
+                env=env, creationflags=subprocess.CREATE_NO_WINDOW, timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return False, str(exc)
+        if result.returncode != 0:
+            return False, (result.stderr or b'').decode('utf-8', 'replace').strip() or f'psql 退出码 {result.returncode}'
+        return True, (result.stdout or b'').decode('utf-8', 'replace').strip()
+
+    def prefill_apk_path(self):
+        """启动时尝试从字典 app_download 回填已配置的 ip/port/path（DB 没起就跳过）。"""
+        # 两列输出靠 psql 的 | 分隔符切分；不用 || 拼接，避免特殊字符传参歧义
+        ok, out = self.run_psql(
+            "SELECT item_value, item_name FROM dictionary_items "
+            "WHERE dict_type = 'app_download' AND enabled AND item_name <> ''")
+        if not ok or not out:
+            return
+        rows = {}
+        for line in out.splitlines():
+            key, _, value = line.partition('|')
+            if key and value:
+                rows[key.strip()] = value.strip()
+        if rows:
+            self.events.put(('frp_prefill', rows))
+
+    def maybe_autostart_frp(self):
+        """系统启动成功后：frpc.toml 配置了公网 IP 且 frpc 未运行 → 自动拉起。"""
+        toml = self.frp_dir() / 'frpc.toml'
+        if not (self.frp_dir() / 'frpc.exe').is_file() or not toml.is_file():
+            return
+        cfg = self.parse_frpc_toml(toml.read_text(encoding='utf-8-sig'))
+        if not cfg.get('frp_server'):
+            return
+        if self.frp_running:
+            self.out('frp：frpc 已在运行，跳过随系统自启')
+            return
+        self.start_frp(auto=True)
+
+    def start_frp(self, auto=False):
+        frpc = self.frp_dir() / 'frpc.exe'
+        toml = self.frp_dir() / 'frpc.toml'
+        if not frpc.is_file() or not toml.is_file():
+            messagebox.showerror('启动 frp', '未找到 frpc.exe 或 frpc.toml：\n' + str(self.frp_dir()))
+            return
+        cfg = self.parse_frpc_toml(toml.read_text(encoding='utf-8-sig'))
+        if not cfg.get('frp_server'):
+            messagebox.showinfo('启动 frp', '尚未配置公网服务器 IP，请先填写并「保存配置」。')
+            return
+        if self.frp_running or (self.frpc_proc and self.frpc_proc.poll() is None):
+            self.out('frp 已在运行，无需重复启动')
+            return
+        log_dir = self.home / 'runtime' / 'logs'
+        log_dir.mkdir(parents=True, exist_ok=True)
+        # 输出重定向到日志文件而非管道：启动器关闭后 frpc 继续驻留，管道写满会卡死 frpc
+        log_file = (log_dir / 'frpc.log').open('ab')
+        try:
+            self.frpc_proc = subprocess.Popen(
+                [str(frpc), '-c', str(toml)], cwd=str(self.frp_dir()),
+                stdout=log_file, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NO_WINDOW)
+        except OSError as exc:
+            log_file.close()
+            # WinError 5 实锤（2026-12-02）：Defender 把 frpc 判为 PUA:Win32/FRProxy
+            # 拦截进程创建，文件和权限都正常也照样拒绝执行。
+            hint = ''
+            if getattr(exc, 'winerror', None) == 5:
+                hint = ('\n极可能被杀毒软件（Windows Defender 等）拦截：请双击运行'
+                        ' scripts\\add-defender-exclusion.cmd 把 frp 目录加入白名单后重试。')
+            self.out('错误：frp 启动失败：' + str(exc) + hint)
+            messagebox.showerror('启动 frp',
+                                 'frp 启动失败：' + str(exc) + hint + '\n\n详情见运行日志。')
+            return
+        log_file.close()
+        prefix = '随系统自启 frp' if auto else 'frp 已启动'
+        self.out(f'{prefix}：{cfg["frp_server"]}，本地 {cfg["frp_local_port"]} → 公网 {cfg["frp_remote_port"]}'
+                 f'（日志 runtime\\logs\\frpc.log）')
+
+    def stop_frp(self, silent=False):
+        stopped = False
+        if self.frpc_proc and self.frpc_proc.poll() is None:
+            self.frpc_proc.terminate()
+            try:
+                self.frpc_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.frpc_proc.kill()
+            stopped = True
+        # 兜底 taskkill：清掉启动器重开后失去句柄的残留 frpc
+        try:
+            result = subprocess.run(['taskkill', '/IM', 'frpc.exe', '/F'], capture_output=True,
+                                    text=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=10)
+            if result.returncode == 0:
+                stopped = True
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if not silent:
+            self.out('frp 已停止' if stopped else 'frp 未在运行')
+
+    def detect_frpc(self):
+        """tasklist 探测 frpc 进程；探测失败返回 None（界面保持上次状态）。"""
+        try:
+            result = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq frpc.exe', '/NH', '/FO', 'CSV'],
+                                    capture_output=True, text=True,
+                                    creationflags=subprocess.CREATE_NO_WINDOW, timeout=6)
+            return 'frpc.exe' in (result.stdout or '').lower()
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    def frp_watch(self):
+        while True:
+            self.events.put(('frp_status', self.detect_frpc()))
+            time.sleep(5)
 
     def system_url(self):
         """系统访问地址：优先用当前机器 IP，取不到时退回本机回环地址。"""
@@ -607,6 +957,32 @@ class App:
                 messagebox.showerror('发布影像', '发布失败：' + str(value))
             elif event == 'modules':
                 self.values[2].config(text=f'{value} / 5')
+            elif event == 'frp_status':
+                if value is not None:
+                    if value != self.frp_running:
+                        self.frp_state.config(text='● 运行中' if value else '● 未运行',
+                                              fg='#6ad4ad' if value else MUTED)
+                    self.frp_running = value
+                    self.frp_start_btn.config(state='disabled' if value else 'normal')
+                    self.frp_stop_btn.config(state='normal' if value else 'disabled')
+            elif event == 'frp_prefill':
+                rows = value
+                if rows.get('ip'):
+                    self.frp_vars['frp_server'].set(rows['ip'])
+                if rows.get('port'):
+                    self.frp_vars['frp_remote_port'].set(rows['port'])
+                if rows.get('path'):
+                    self.frp_vars['frp_apk_path'].set(rows['path'])
+                self.out('frp：已从字典 app_download 回填外网下载配置')
+            elif event == 'frp_synced':
+                self.frp_sync_pending = None if value is None else self.frp_sync_pending
+                self.out('字典 app_download 已同步（公网 IP / 端口 / APK 路径），'
+                         '二维码与农户门户地址即时生效' if value is None else value)
+            elif event == 'frp_sync_failed':
+                self.out('警告：字典 app_download 同步失败（数据库未启动？）：' + str(value))
+                self.out('系统启动成功后会自动重试；也可在系统启动后重新点「保存配置」。')
+            elif event == 'frp_sync_retry_failed':
+                self.out('警告：字典 app_download 自动重试仍失败：' + str(value))
             elif event == 'cleared':
                 removed, errors, reconfigure = value
                 self.busy = False
@@ -639,6 +1015,13 @@ class App:
                     except OSError as exc:
                         self.out('警告：' + str(exc))
                     self.check()
+                    # frp 随系统自启（frpc.toml 配了公网 IP 才拉起）；顺带补做
+                    # 上次保存时因数据库未启动而失败的字典同步。
+                    self.maybe_autostart_frp()
+                    if self.frp_sync_pending:
+                        pending = self.frp_sync_pending
+                        self.out('frp：重试字典 app_download 同步...')
+                        threading.Thread(target=self.retry_sync_worker, args=pending, daemon=True).start()
                 elif event == 'resumed':
                     # 重开启动器时服务已在跑：恢复状态，但不自动弹浏览器、
                     # 不重置计时（已运行时长未知，保持 --:--:--）。

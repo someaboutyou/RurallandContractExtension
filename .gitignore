@@ -55,6 +55,9 @@ backend/*.sql
 backend/storage/license*.dat
 backend/storage/license*.dat.bak.*
 
+# 授权防时钟回拨水位（运行时混淆文件，每机独立，不入库）
+backend/storage/wm_state_*
+
 # 运行时上传的附件（业务数据，不入库）
 backend/storage/survey_attachments/
 

@@ -47,12 +47,51 @@ class IssuerService:
             keyword=keyword.strip() if keyword else None,
             region_code=region_code.strip() if region_code else None,
         )
+        items = [self._serialize(item) for item in records]
+        self._attach_batch_info(db, records, items)
         return {
-            "items": [self._serialize(item) for item in records],
+            "items": items,
             "total": total,
             "page": page,
             "pageSize": page_size,
         }
+
+    def _attach_batch_info(self, db: Session, records: list[Fbf], items: list[dict]) -> None:
+        """给发包方列表行补「调查批次 + 任务分配调查员」。
+
+        数据来源是 ``survey_fbf_base`` 快照：一个发包方可能出现在多个批次里，
+        取 ``batch_id`` 最大的（最近一次）作为归属展示。``assignedToName`` 是
+        批次任务分派的系统用户，与 ``fbfdcy``（调查表上写的静态调查员）**不同
+        源**，前端两列分别展示，勿混用。
+
+        ⛔ codes 先收进 Python 列表再 ``in_()``，不写 ``in_(select(...))`` 子查询：
+        全局 with_loader_criteria 会二次注入子查询把命中集合静默缩小。
+        见 skill sqlalchemy-loader-criteria-subquery。
+        """
+        codes = [item.fbfbm for item in records if item.fbfbm]
+        if not codes:
+            return
+        rows = db.execute(
+            select(
+                SurveyFbfBase.fbfbm,
+                SurveyFbfBase.batch_id,
+                SurveyFbfBase.assigned_to_name,
+                SurveyBatch.batch_name,
+            )
+            .join(SurveyBatch, SurveyBatch.id == SurveyFbfBase.batch_id)
+            .where(SurveyFbfBase.fbfbm.in_(codes))
+            .order_by(SurveyFbfBase.batch_id.desc())
+        ).all()
+        info_by_code: dict[str, tuple[int, str | None, str | None]] = {}
+        for fbfbm, batch_id, assigned_name, batch_name in rows:
+            if fbfbm in info_by_code:
+                continue  # 已按 batch_id 倒序，首条即最新批次
+            info_by_code[fbfbm] = (batch_id, batch_name, assigned_name)
+        for record, item in zip(records, items):
+            info = info_by_code.get(record.fbfbm)
+            item["surveyBatchId"] = info[0] if info else None
+            item["surveyBatchName"] = info[1] if info else None
+            item["assignedToName"] = info[2] if info else None
 
     def batch_issuer_codes(self, db: Session, batch_id: int) -> list[str]:
         """调查批次的发包方代码集合（survey_fbf_base 快照）。批次不存在抛 404。"""

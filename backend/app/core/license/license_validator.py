@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.exceptions import InvalidSignature
 
+from .clock_guard import check_clock, update_watermark
 from .license_models import LicenseInfo, LicenseStatus, LicenseValidationResult
 from .machine_fingerprint import clear_machine_fingerprint_cache, get_machine_fingerprint
 
@@ -72,7 +73,18 @@ class LicenseValidator:
 
         缓存与授权文件的 (mtime_ns, size) 绑定：文件被替换、删除或改名后，
         下一次调用会立即重新读取磁盘，不再沿用旧结果。
+
+        防时钟回拨：水位检测在每次调用时执行（先于授权文件缓存判定，
+        不会被缓存吞掉）；校验通过（VALID）时推进水位。
         """
+        # 0. 时钟回拨检测（任何缓存路径都不可跳过）
+        tampered, detail = check_clock()
+        if tampered:
+            return LicenseValidationResult(
+                status=LicenseStatus.CLOCK_TAMPERED,
+                error_message=detail,
+            )
+
         signature = self._file_signature()
 
         if (
@@ -80,12 +92,27 @@ class LicenseValidator:
             and self._last_validation_result is not None
             and signature == self._cached_signature
         ):
-            return self._last_validation_result
+            cached = self._last_validation_result
+            # 缓存只绑定文件 (mtime_ns, size)，不含时间维度：
+            # 限时授权到期后文件未变，若直接返回缓存会"到期仍可用"。
+            # 因此缓存命中且上次结果为 VALID 时，先核对过期时间。
+            if (
+                cached.status == LicenseStatus.VALID
+                and cached.license_info is not None
+                and cached.license_info.expires_at is not None
+                and cached.license_info.expires_at < datetime.now()
+            ):
+                pass  # 已过期：落到下方 _validate_file() 重新校验，返回 EXPIRED
+            else:
+                update_watermark()  # 仍有效：顺手推进防回拨水位
+                return cached
 
         result = self._validate_file()
         self._last_validation_result = result
         self._cached_signature = signature
         self._cached_license = result.license_info if result.status == LicenseStatus.VALID else None
+        if result.status == LicenseStatus.VALID:
+            update_watermark()
         return result
 
     def _validate_file(self) -> LicenseValidationResult:
@@ -141,9 +168,16 @@ class LicenseValidator:
 
             # 5. 解析授权数据
             license_data = json.loads(data_json)
+            region_codes = self._parse_region_codes(license_data)
+            if region_codes is None:
+                return LicenseValidationResult(
+                    status=LicenseStatus.INVALID_FORMAT,
+                    error_message="授权文件解析错误: 授权区域码格式非法（须为6位县/9位镇/12位村纯数字码）",
+                )
             license_info = LicenseInfo(
                 machine_fingerprint=license_data["machine_fingerprint"],
-                region_code=license_data["region_code"],
+                region_code=region_codes[0],
+                region_codes=region_codes,
                 region_name=license_data.get("region_name", ""),
                 issued_at=datetime.fromtimestamp(license_data["issued_at"]),
                 expires_at=datetime.fromtimestamp(license_data["expires_at"]) if license_data.get("expires_at") else None,
@@ -173,10 +207,11 @@ class LicenseValidator:
                 )
 
             # 8. 验证通过
+            region_display = ",".join(license_info.region_codes)
             logger.info(
                 "授权校验通过: %s (%s) 有效期至 %s",
                 license_info.region_name,
-                license_info.region_code,
+                region_display,
                 license_info.expires_at.strftime("%Y-%m-%d %H:%M:%S") if license_info.expires_at else "永久",
             )
             return LicenseValidationResult(
@@ -190,6 +225,40 @@ class LicenseValidator:
                 status=LicenseStatus.INVALID_FORMAT,
                 error_message=f"授权文件解析错误: {str(e)}"
             )
+
+    @staticmethod
+    def _parse_region_codes(license_data: dict) -> list[str] | None:
+        """解析授权区域码列表（2026-12-05 方案 B：支持同县多镇/村授权）。
+
+        - 新格式：JSON 带 ``region_codes`` 列表（``region_code`` 恒等于第一项）；
+        - 旧格式：只有 ``region_code`` 单值 → 回退 ``[region_code]``，完全兼容；
+        - 任一码非法（非纯数字 / 长度不是 6/9/12）→ 返回 None（INVALID_FORMAT）；
+        - 去重、保序，主码（region_code）恒在第一位。
+        """
+        primary = str(license_data.get("region_code") or "").strip()
+        raw_codes = license_data.get("region_codes")
+        if raw_codes is None:
+            raw_codes = [primary]
+        if not isinstance(raw_codes, list):
+            return None
+
+        def _valid(code: str) -> bool:
+            return code.isdigit() and len(code) in (6, 9, 12)
+
+        region_codes: list[str] = []
+        for item in raw_codes:
+            code = str(item).strip()
+            if not code:
+                continue
+            if not _valid(code):
+                return None
+            if code not in region_codes:
+                region_codes.append(code)
+        if primary and _valid(primary) and primary not in region_codes:
+            region_codes.insert(0, primary)
+        if not region_codes:
+            return None
+        return region_codes
 
     def _verify_signature(self, data_json: bytes, signature: bytes) -> bool:
         """验证RSA签名"""
@@ -210,12 +279,21 @@ class LicenseValidator:
             logger.exception("签名验证异常")
             return False
 
-    def get_authorized_region_code(self) -> str | None:
-        """获取授权的区域码（供拦截器使用）"""
+    def get_authorized_region_codes(self) -> list[str]:
+        """获取授权区域码列表（2026-12-05 方案 B）。
+
+        多区域授权返回全部授权码（主码在前）；旧格式单区域授权返回单元素列表；
+        授权无效返回空列表。消费方（数据范围过滤/越权拦截）一律以本列表为准。
+        """
         result = self.validate()
-        if result.status != LicenseStatus.VALID:
-            return None
-        return result.license_info.region_code
+        if result.status != LicenseStatus.VALID or result.license_info is None:
+            return []
+        return list(result.license_info.region_codes)
+
+    def get_authorized_region_code(self) -> str | None:
+        """获取主授权区域码（多区域授权时为第一项，供旧调用方兼容）"""
+        codes = self.get_authorized_region_codes()
+        return codes[0] if codes else None
 
     def get_license_info(self) -> LicenseInfo | None:
         """获取授权信息"""

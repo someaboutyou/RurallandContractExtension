@@ -21,6 +21,7 @@ from app.paths import STORAGE_DIR
 from app.models.user import User
 from app.services.data_access_service import data_access_service
 from app.services.data_import_progress import data_import_progress
+from app.services.data_import.layer_display import layer_progress_message
 from app.services.geoserver_service import geoserver_service
 
 from .constants import GDB_LAYER_ALIASES, GDB_LAYER_ORDER
@@ -418,7 +419,7 @@ def process_gdb_layers(
         successRows=0,
         failedRows=0,
         status="running",
-        message="Processing GDB layers\u2026",
+        message="正在处理 GDB 图层…",
     )
 
     stats_list = []
@@ -488,7 +489,8 @@ def process_gdb_layer(
             processedRows=progress_state["processedRows"],
             successRows=progress_state["successRows"],
             failedRows=progress_state["failedRows"],
-            message=f"Processing {current_layer}",
+            # currentLayer 保留 GDB 图层名（对账/日志），message 用业务可读中文
+            message=layer_progress_message(current_layer),
         )
 
     def process_items(items: list[dict]) -> None:

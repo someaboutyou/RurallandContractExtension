@@ -22,6 +22,7 @@ from app.models.survey import (
 from app.models.user import User
 from app.services.data_access_service import data_access_service
 from app.services.survey.parcel_geometry import SQM_PER_MU
+from app.services.survey.image_number import compute_image_number
 
 logger = logging.getLogger(__name__)
 
@@ -282,87 +283,15 @@ class SurveyServiceParcelOpsMixin:
         - 默认取顶点 + 外接矩形角点，勾选「初始化全部图幅编号」时对长边加密取点。
         """
         scale = payload.get("scale") or "1:2000"
-        scale_index, step_m, decimals = {
-            "1:2000": (0, 1000.0, 1),
-            "1:1000": (1, 500.0, 1),
-            "1:500": (2, 250.0, 2),
-        }[scale]
         use_yx = bool(payload.get("useYX"))
         initial_all = bool(payload.get("initialAll"))
-
-        def normalize_x(value: float) -> float:
-            # 数据采用带带号的高斯投影（如 39,610,254），CS 口径不含带号，先去掉百万位带号。
-            if value >= 1_000_000:
-                return value - math.floor(value / 1_000_000) * 1_000_000
-            return value
-
-        def grid_value(km: float) -> float:
-            integer = math.floor(km)
-            frac = km - integer
-            if scale_index == 2:
-                if frac <= 0.25:
-                    frac = 0.0
-                elif frac <= 0.5:
-                    frac = 0.25
-                elif frac <= 0.75:
-                    frac = 0.5
-                else:
-                    frac = 0.75
-            elif scale_index == 1:
-                frac = 0.0 if frac <= 0.5 else 0.5
-            else:
-                frac = 0.0
-            return integer + frac
-
-        def sheet_code(point: tuple[float, float]) -> str:
-            x_km = normalize_x(point[0]) / 1000.0
-            y_km = point[1] / 1000.0
-            x_text = f"{grid_value(x_km):.{decimals}f}"
-            y_text = f"{grid_value(y_km):.{decimals}f}"
-            return f"{x_text}-{y_text}" if use_yx else f"{y_text}-{x_text}"
-
-        def densify(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
-            result: list[tuple[float, float]] = []
-            count = len(points)
-            for index, point in enumerate(points):
-                result.append(point)
-                nxt = points[(index + 1) % count]
-                dx = nxt[0] - point[0]
-                dy = nxt[1] - point[1]
-                length = math.hypot(dx, dy)
-                if length <= step_m:
-                    continue
-                steps = int(length // step_m)
-                for step_index in range(1, steps + 1):
-                    ratio = step_index * step_m / length
-                    if ratio < 1:
-                        result.append((point[0] + dx * ratio, point[1] + dy * ratio))
-            return result
-
-        def geometry_points(raw: str) -> list[tuple[float, float]]:
-            try:
-                data = json.loads(raw)
-            except (TypeError, json.JSONDecodeError):
-                return []
-            geometry_type = data.get("type")
-            coordinates = data.get("coordinates") or []
-            rings: list[list] = []
-            if geometry_type == "Polygon":
-                rings = coordinates
-            elif geometry_type == "MultiPolygon":
-                rings = [ring for polygon in coordinates for ring in polygon]
-            elif geometry_type == "Point":
-                return [(float(coordinates[0]), float(coordinates[1]))] if coordinates else []
-            points: list[tuple[float, float]] = []
-            for ring in rings:
-                for coordinate in ring:
-                    if isinstance(coordinate, (list, tuple)) and len(coordinate) >= 2:
-                        points.append((float(coordinate[0]), float(coordinate[1])))
-            return points
+        # 公里格网算法统一收敛到 image_number.py（自动生成钩子同源，2026-12-04）。
 
         processed = 0
         updated = 0
         skipped = 0
+        # 逐地块返回计算结果（dkbm -> 图幅编号），供单地块「生成」按钮直接回填显示。
+        images: dict[str, str] = {}
         affected_contractors: set[str] = set()
         seen: set[tuple[str, str]] = set()
         for item in payload.get("items") or []:
@@ -401,30 +330,15 @@ class SurveyServiceParcelOpsMixin:
                 text("SELECT ST_AsGeoJSON(geom, 15, 0) FROM survey_dk_result WHERE id = :id"),
                 {"id": parcel.id},
             )
-            points = geometry_points(raw_geometry) if raw_geometry else []
-            if not points:
+            value = compute_image_number(
+                raw_geometry, scale=scale, use_yx=use_yx, initial_all=initial_all
+            )
+            if value is None:
                 skipped += 1
                 continue
             processed += 1
-            sample = densify(points) if initial_all else list(points)
-            if not initial_all:
-                xs = [point[0] for point in points]
-                ys = [point[1] for point in points]
-                sample.extend(
-                    [
-                        (min(xs), min(ys)),
-                        (max(xs), min(ys)),
-                        (max(xs), max(ys)),
-                        (min(xs), max(ys)),
-                    ]
-                )
-            codes: list[str] = []
-            for point in sample:
-                code = sheet_code(point)
-                if code not in codes:
-                    codes.append(code)
-            value = "、".join(codes)
-            if value and parcel.image_number != value:
+            images[dkbm] = value
+            if parcel.image_number != value:
                 parcel.image_number = value
                 parcel.is_changed = True
                 updated += 1
@@ -436,6 +350,7 @@ class SurveyServiceParcelOpsMixin:
             "updated": updated,
             "skipped": skipped,
             "contractors": len(affected_contractors),
+            "images": images,
         }
 
     def initialize_parcel_survey_info(self, db: Session, payload: dict, current_user: User) -> dict:

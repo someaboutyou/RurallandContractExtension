@@ -73,6 +73,7 @@
           <div class="table-scroll">
         <el-table
           v-loading="loading"
+          ref="parcelTable"
           :data="treeRows"
           row-key="rowKey"
           :tree-props="{ children: 'children' }"
@@ -80,6 +81,8 @@
           border
           :row-class-name="rowClassName"
           @selection-change="handleSelectionChange"
+          @select="handleSelect"
+          @select-all="handleSelectAll"
           @row-click="handleRowClick"
           @row-dblclick="handleRowDblClick"
         >
@@ -168,12 +171,29 @@
       v-model="vectorVisible"
       :rows="manageableSelectedRows"
     />
+
+    <!-- 批量导出进度条：逐个目标请求后前端打包，真实反映每户/每地块完成情况。 -->
+    <el-dialog
+      v-model="exportDialogVisible"
+      title="批量导出"
+      width="440px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      :show-close="false"
+    >
+      <el-progress :percentage="exportProgress" :stroke-width="14" />
+      <div class="export-progress-text">{{ exportProgressText }}</div>
+      <template #footer>
+        <el-button @click="cancelBatchExport">取消导出</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { zipSync } from "fflate";
 
 import AddParcelDialog from "../components/survey/AddParcelDialog.vue";
 import AttachOrphanDialog from "../components/survey/AttachOrphanDialog.vue";
@@ -231,6 +251,9 @@ const addTarget = ref(null);
 const addExistingCodes = ref([]);
 const contractorDialog = ref(null);
 const contractorDialogVisible = ref(false);
+
+// 表格实例：农户行勾选级联子地块时需要调 toggleRowSelection。
+const parcelTable = ref(null);
 
 function toNumber(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -393,11 +416,16 @@ const selectedDkbmSet = computed(() => new Set(
 // 都以非孤儿行为准，避免拿没有承包户归属的行去调按户接口。
 const orphanSelectedRows = computed(() => selectedRows.value.filter((row) => row.isOrphan && row.dkbm));
 const orphanSelectedCount = computed(() => orphanSelectedRows.value.length);
-const manageableSelectedRows = computed(() => selectedRows.value.filter((row) => !row.isOrphan));
+const manageableSelectedRows = computed(() =>
+  // 批量操作（删除/初始化/导出）只认具体地块行；农户行勾选仅用于级联勾选其下地块。
+  selectedRows.value.filter((row) => !row.isOrphan && !row.isGroup)
+);
 const manageableSelectedCount = computed(() => manageableSelectedRows.value.length);
 
 function isSelectableRow(row) {
-  return !row.isGroup;
+  // 农户（分组）行也可勾选：勾选即级联全选该户下所有地块；空分组不给勾。
+  if (row.isGroup) return (row.children || []).length > 0;
+  return true;
 }
 
 // 承包方汇总行用浅蓝底，普通地块行白底，点击或勾选的地块用加重颜色。
@@ -409,8 +437,64 @@ function rowClassName({ row }) {
   return "parcel-child-row";
 }
 
+// 级联过程中的防重入标记：toggleRowSelection 会再次触发 selection-change。
+let selectionSyncing = false;
+
 function handleSelectionChange(rows) {
   selectedRows.value = rows || [];
+  if (selectionSyncing) return;
+  // 子地块勾选联动农户行：该户地块全部勾上时自动勾选农户行，反之取消。
+  selectionSyncing = true;
+  nextTick(() => {
+    try {
+      const selectedSet = new Set(selectedRows.value);
+      for (const group of treeRows.value) {
+        if (!group.isGroup || !(group.children || []).length) continue;
+        const allSelected = group.children.every((child) => selectedSet.has(child));
+        const groupSelected = selectedSet.has(group);
+        if (allSelected !== groupSelected) {
+          parcelTable.value?.toggleRowSelection(group, allSelected);
+        }
+      }
+    } finally {
+      selectionSyncing = false;
+    }
+  });
+}
+
+/** 用户点农户行 checkbox：勾选/取消级联到该户下所有地块。 */
+function handleSelect(selection, row) {
+  if (!row.isGroup || !(row.children || []).length) return;
+  const checked = selection.some((item) => item === row);
+  selectionSyncing = true;
+  try {
+    for (const child of row.children) {
+      if (!child.isGroup && child.dkbm) {
+        parcelTable.value?.toggleRowSelection(child, checked);
+      }
+    }
+  } finally {
+    selectionSyncing = false;
+  }
+}
+
+/** 表头全选：农户行状态级联到其下地块（无论 el-table 是否已包含子行）。 */
+function handleSelectAll(selection) {
+  const selectedSet = new Set(selection || []);
+  selectionSyncing = true;
+  try {
+    for (const group of treeRows.value) {
+      if (!group.isGroup || !(group.children || []).length) continue;
+      const checked = selectedSet.has(group);
+      for (const child of group.children) {
+        if (!child.isGroup && child.dkbm) {
+          parcelTable.value?.toggleRowSelection(child, checked);
+        }
+      }
+    }
+  } finally {
+    selectionSyncing = false;
+  }
 }
 
 function handleRowClick(row) {
@@ -555,15 +639,137 @@ function downloadBlob(data, filename) {
   URL.revokeObjectURL(url);
 }
 
-function selectedExportItems() {
-  return selectedRows.value
-    .filter((row) => !row.isGroup && row.dkbm && !row.isOrphan)
-    .map((row) => ({ cbfbm: row.cbfbm, dkbm: row.dkbm }));
+// ===== 批量导出（地块调查表 / 地块示意图）：逐个目标请求 + 进度条 =====
+
+const exportDialogVisible = ref(false);
+const exportProgress = ref(0);
+const exportProgressText = ref("");
+let exportCancelRequested = false;
+
+function cancelBatchExport() {
+  exportCancelRequested = true;
+}
+
+/** zip 内文件名去重：重名时追加 (2)、(3)…序号。 */
+function uniqueZipName(name, used) {
+  if (!used.has(name)) {
+    used.add(name);
+    return name;
+  }
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  let index = 2;
+  while (used.has(`${stem}(${index})${ext}`)) index += 1;
+  const finalName = `${stem}(${index})${ext}`;
+  used.add(finalName);
+  return finalName;
+}
+
+/**
+ * 批量导出主流程。targets 为导出目标的数组：
+ * - 调查表：每地块一个目标（后端语义 = 每地块一个 docx）；
+ * - 示意图：每承包户一个目标（后端语义 = 同户地块合并为一个 PDF）。
+ * 单个目标走原单请求直接下载；多个目标逐个请求、刷新进度条，最后前端打包 zip。
+ */
+async function runBatchExport(targets, kind) {
+  const isSurvey = kind === "survey";
+  if (targets.length === 1) {
+    exporting.value = true;
+    try {
+      const response = isSurvey
+        ? await exportParcelSurveyDocx({ items: targets[0] })
+        : await exportParcelSketchPdf({ items: targets[0] });
+      const isZip = String(response.data?.type || "").includes("zip");
+      const fallback = isZip
+        ? `承包地块${isSurvey ? "调查表" : "示意图"}.zip`
+        : `承包地块${isSurvey ? "调查表" : "示意图"}.${isSurvey ? "docx" : "pdf"}`;
+      const filename = parseFilename(response.headers?.["content-disposition"], fallback);
+      downloadBlob(response.data, filename);
+      ElMessage.success(`已导出 ${targets[0].length} 个地块${isSurvey ? "调查表" : "示意图"}`);
+    } catch (error) {
+      ElMessage.error(error.response?.data?.detail || "导出失败");
+    } finally {
+      exporting.value = false;
+    }
+    return;
+  }
+
+  exporting.value = true;
+  exportCancelRequested = false;
+  exportProgress.value = 0;
+  exportProgressText.value = "准备导出…";
+  exportDialogVisible.value = true;
+  const collected = [];
+  const usedNames = new Set();
+  const total = targets.length;
+  let done = 0;
+  let failed = 0;
+  try {
+    for (const target of targets) {
+      if (exportCancelRequested) break;
+      const label = isSurvey
+        ? target[0]?.dkbm || ""
+        : target[0]?.cbfmc || target[0]?.cbfbm || "";
+      exportProgressText.value = `正在导出 ${label}（${done + 1}/${total}）`;
+      try {
+        const response = isSurvey
+          ? await exportParcelSurveyDocx({ items: target })
+          : await exportParcelSketchPdf({ items: target });
+        const fallback = isSurvey
+          ? `${target[0]?.dkbm || "地块"}.docx`
+          : `${target[0]?.cbfbm || "承包方"}承包地块示意图.pdf`;
+        const name = parseFilename(response.headers?.["content-disposition"], fallback);
+        // response.data 是 Blob：必须先 arrayBuffer() 再转 Uint8Array，
+        // 直接 new Uint8Array(blob) 得到的是长度 0 的空数组（zip 内文件全为 0 字节）。
+        const bytes = new Uint8Array(await response.data.arrayBuffer());
+        collected.push({
+          name: uniqueZipName(name, usedNames),
+          bytes,
+          type: response.data?.type || "",
+        });
+      } catch {
+        failed += 1;
+      }
+      done += 1;
+      exportProgress.value = Math.round((done / total) * 100);
+    }
+
+    if (collected.length === 1) {
+      downloadBlob(new Blob([collected[0].bytes], { type: collected[0].type }), collected[0].name);
+    } else if (collected.length > 1) {
+      const zipped = zipSync(
+        Object.fromEntries(collected.map((file) => [file.name, file.bytes])),
+        { level: 6 }
+      );
+      downloadBlob(
+        new Blob([zipped], { type: "application/zip" }),
+        `承包地块${isSurvey ? "调查表" : "示意图"}.zip`
+      );
+    }
+
+    if (exportCancelRequested) {
+      if (collected.length) {
+        ElMessage.warning(`已取消导出：成功 ${collected.length}/${total}，已下载已生成的文件`);
+      } else {
+        ElMessage.info("已取消导出");
+      }
+    } else if (failed === total) {
+      ElMessage.error("导出失败，请稍后重试");
+    } else if (failed) {
+      ElMessage.warning(`已导出 ${total - failed}/${total} 个，${failed} 个失败`);
+    } else {
+      ElMessage.success(`已导出 ${total} 个${isSurvey ? "地块调查表" : "承包地块示意图"}`);
+    }
+  } finally {
+    exportDialogVisible.value = false;
+    exporting.value = false;
+  }
 }
 
 async function handleExportCommand(command) {
-  const itemsToExport = selectedExportItems();
-  if (!itemsToExport.length) {
+  const rows = selectedRows.value.filter((row) => !row.isGroup && row.dkbm && !row.isOrphan);
+  if (!rows.length) {
     ElMessage.warning("请先勾选承包地块");
     return;
   }
@@ -571,31 +777,59 @@ async function handleExportCommand(command) {
     vectorVisible.value = true;
     return;
   }
-  exporting.value = true;
-  try {
-    if (command === "sketch") {
-      const response = await exportParcelSketchPdf({ items: itemsToExport });
-      const isZip = String(response.data?.type || "").includes("zip");
-      const fallback = isZip ? "承包地块示意图.zip" : "承包地块示意图.pdf";
-      const filename = parseFilename(response.headers?.["content-disposition"], fallback);
-      downloadBlob(response.data, filename);
-      ElMessage.success(`已导出 ${itemsToExport.length} 个地块示意图`);
-    } else {
-      const response = await exportParcelSurveyDocx({ items: itemsToExport });
-      const isZip = String(response.data?.type || "").includes("zip");
-      const fallback = isZip ? "承包地块调查表.zip" : "承包地块调查表.docx";
-      const filename = parseFilename(response.headers?.["content-disposition"], fallback);
-      downloadBlob(response.data, filename);
-      ElMessage.success(`已导出 ${itemsToExport.length} 个地块调查表`);
+  if (command === "sketch") {
+    // 示意图按承包户分组导出（与后端"同户合并一个 PDF"语义一致）。
+    const groups = new Map();
+    for (const row of rows) {
+      const key = row.cbfbm || "";
+      const list = groups.get(key) || [];
+      list.push({ cbfbm: row.cbfbm, dkbm: row.dkbm, cbfmc: row.cbfmc });
+      groups.set(key, list);
     }
-  } catch (error) {
-    ElMessage.error(error.response?.data?.detail || "导出失败");
+    await runBatchExport([...groups.values()], "sketch");
+    return;
+  }
+  // 每个目标都是 item 数组：调查表 = 单地块数组；示意图 = 同户地块数组。
+  await runBatchExport(
+    rows.map((row) => [{ cbfbm: row.cbfbm, dkbm: row.dkbm }]),
+    "survey"
+  );
+}
+
+/** 刷新后按快照 rowKey 还原勾选：地块行直接勾回；农户行在其下地块全部勾回时级联勾上。
+ *  刷新后已不存在的行（如被删除）自然还原不上；翻页/搜索/切批次时旧行不在新数据里，等同清空。 */
+async function restoreSelection(prevKeys) {
+  if (!prevKeys.size) return;
+  await nextTick();
+  const table = parcelTable.value;
+  if (!table) return;
+  selectionSyncing = true;
+  try {
+    table.clearSelection();
+    for (const group of treeRows.value) {
+      if (!group.isGroup) continue;
+      const children = group.children || [];
+      for (const child of children) {
+        if (prevKeys.has(child.rowKey)) {
+          table.toggleRowSelection(child, true);
+        }
+      }
+      if (
+        children.length &&
+        prevKeys.has(group.rowKey) &&
+        children.every((child) => prevKeys.has(child.rowKey))
+      ) {
+        table.toggleRowSelection(group, true);
+      }
+    }
   } finally {
-    exporting.value = false;
+    selectionSyncing = false;
   }
 }
 
 async function load() {
+  // 刷新前快照选中行：数据初始化/导入/添加等操作后列表会重载，重载后按 rowKey 还原勾选。
+  const prevSelectedKeys = new Set(selectedRows.value.map((row) => row.rowKey));
   loading.value = true;
   try {
     const { data } = await fetchParcelsOverview({
@@ -622,6 +856,8 @@ async function load() {
   } catch {
     orphanItems.value = [];
   }
+  // 数据就绪后还原刷新前的勾选状态。
+  await restoreSelection(prevSelectedKeys);
 }
 
 const attachOrphanDialog = ref(null);
@@ -742,5 +978,13 @@ onMounted(async () => {
 .table-shell :deep(.parcel-row-active > td) {
   background: #ffd591 !important;
   color: #8a3b00;
+}
+
+/* 批量导出进度弹窗里的当前目标文案。 */
+.export-progress-text {
+  margin-top: 10px;
+  font-size: 13px;
+  color: #606266;
+  word-break: break-all;
 }
 </style>

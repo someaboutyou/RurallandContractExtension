@@ -650,6 +650,11 @@ def write_dk_geometries(db, table_name, geometries_by_id):
     """)
     for row_id, geometry in geometries_by_id.items():
         db.execute(stmt, {"row_id": row_id, "geojson": json.dumps(geometry, ensure_ascii=False) if geometry else None})
+    # 图幅编号自动生成：随图形写入重算（派生字段，2026-12-04）。
+    if table_name == "survey_dk_result":
+        from app.services.survey.image_number import refresh_parcel_image_numbers
+
+        refresh_parcel_image_numbers(db, geometries_by_id.keys())
 
 
 def recount_member_counts(db, contractor_codes, survey_batch_id=None):

@@ -57,12 +57,52 @@ class ContractorService:
             address=address.strip() if address else None,
             region_code=region_code.strip() if region_code else None,
         )
+        items = [self._serialize_summary(item) for item in contractors]
+        self._attach_batch_info(db, contractors, items)
         return {
-            "items": [self._serialize_summary(item) for item in contractors],
+            "items": items,
             "total": total,
             "page": page,
             "pageSize": page_size,
         }
+
+    def _attach_batch_info(self, db: Session, contractors: list[SurveyCbfResult], items: list[dict]) -> None:
+        """给列表行补「调查批次 + 任务分配调查员」。
+
+        数据来源是 ``survey_cbf_base`` 快照（按 batch 存多份）：一个承包户可能
+        出现在多个批次里，这里取 ``batch_id`` 最大的（最近一次）作为归属展示。
+        ``assignedToName`` 读快照的 ``assigned_to_name``（批次任务分派的系统
+        用户），与结果行的 ``cbfdcy``（调查表上写的静态调查员）**不同源**，
+        前端两列分别展示，勿混用。
+
+        ⛔ uids 先收进 Python 列表再 ``in_()``，不写 ``in_(select(...))`` 子查询：
+        全局 with_loader_criteria（区域/租户 scope）会二次注入子查询把命中
+        集合静默缩小。见 skill sqlalchemy-loader-criteria-subquery。
+        """
+        uids = [item.contractor_uid for item in contractors if item.contractor_uid]
+        if not uids:
+            return
+        rows = db.execute(
+            select(
+                SurveyCbfBase.contractor_uid,
+                SurveyCbfBase.batch_id,
+                SurveyCbfBase.assigned_to_name,
+                SurveyBatch.batch_name,
+            )
+            .join(SurveyBatch, SurveyBatch.id == SurveyCbfBase.batch_id)
+            .where(SurveyCbfBase.contractor_uid.in_(uids))
+            .order_by(SurveyCbfBase.batch_id.desc())
+        ).all()
+        info_by_uid: dict[str, tuple[int, str | None, str | None]] = {}
+        for uid, batch_id, assigned_name, batch_name in rows:
+            if uid in info_by_uid:
+                continue  # 已按 batch_id 倒序，首条即最新批次
+            info_by_uid[uid] = (batch_id, batch_name, assigned_name)
+        for contractor, item in zip(contractors, items):
+            info = info_by_uid.get(contractor.contractor_uid)
+            item["surveyBatchId"] = info[0] if info else None
+            item["surveyBatchName"] = info[1] if info else None
+            item["assignedToName"] = info[2] if info else None
 
     def batch_contractor_uids(self, db: Session, batch_id: int) -> list[str]:
         """调查批次的承包方 uid 集合（survey_cbf_base 快照）。批次不存在抛 404。"""

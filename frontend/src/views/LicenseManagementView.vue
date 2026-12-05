@@ -24,7 +24,8 @@
           <el-descriptions :column="1" border size="small">
             <el-descriptions-item label="授权区域">
               {{ status?.region_name || "-" }}
-              <span v-if="status?.region_code" class="license-region-code">（{{ status.region_code }}）</span>
+              <span v-if="status?.region_codes?.length > 1" class="license-region-code">（{{ status.region_codes.join("、") }}）</span>
+              <span v-else-if="status?.region_code" class="license-region-code">（{{ status.region_code }}）</span>
             </el-descriptions-item>
             <el-descriptions-item label="区域级别">{{ regionLevelText }}</el-descriptions-item>
             <el-descriptions-item label="签发时间">{{ formatDateTime(status?.issued_at) }}</el-descriptions-item>

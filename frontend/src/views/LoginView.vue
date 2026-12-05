@@ -133,7 +133,7 @@ async function handleSubmit() {
 
   try {
     await authStore.login(form);
-    const redirect = typeof route.query.redirect === "string" ? route.query.redirect : "/gis";
+    const redirect = typeof route.query.redirect === "string" ? route.query.redirect : "/surveys";
     router.push(redirect);
   } catch (error) {
     errorMessage.value = error.response?.data?.detail || "登录失败，请检查用户名和密码";

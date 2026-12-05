@@ -2,7 +2,7 @@
   <div class="shell" :class="{ 'is-map-page': isMapPage }" :style="themeStyle">
     <header class="app-topbar">
       <div class="app-topbar-inner">
-        <RouterLink to="/gis" class="brand">
+        <RouterLink to="/surveys" class="brand">
           <div>
             <div class="brand-title">
               <span class="brand-ai-badge">AI+</span>

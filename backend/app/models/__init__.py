@@ -24,6 +24,7 @@ from app.models.nyt2539 import (
     Zjqy,
 )
 from app.models.permission import Permission
+from app.models.print_template_override import PrintTemplateOverride
 from app.models.region import Region
 from app.models.request_case import RequestCase
 from app.models.request_case_participant import RequestCaseParticipant
@@ -102,4 +103,5 @@ __all__ = [
     "TifImagery",
     "FarmerCorrection",
     "FarmerPortalLog",
+    "PrintTemplateOverride",
 ]

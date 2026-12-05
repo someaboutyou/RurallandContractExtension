@@ -406,11 +406,8 @@ class SurveyServiceParcelGeometryMixin:
     ) -> list[dict]:
         # 冲突检测同样受系统授权区域约束。只按 tenant_code（县）过滤会让授权到
         # 镇/村时把范围外地块、承包方的名称与重叠面积一并返回给前端。
-        authorized_region = data_access_service.get_system_region_code()
-        if authorized_region:
-            scope_sql = " AND region_code LIKE :scope_region_pattern"
-        else:
-            scope_sql = " AND FALSE"
+        # 2026-12-05 方案 B：多区域授权——任一授权码前缀命中即纳入。
+        authorized_regions = data_access_service.get_system_region_codes()
 
         params = {
             "tenant_code": tenant_code,
@@ -418,8 +415,15 @@ class SurveyServiceParcelGeometryMixin:
             "source_srid": int(source_srid or 4326),
             "overlap_tolerance_sqm": PARCEL_OVERLAP_TOLERANCE_SQM,
         }
-        if authorized_region:
-            params["scope_region_pattern"] = f"{authorized_region}%"
+        if authorized_regions:
+            pattern_parts = []
+            for index, code in enumerate(authorized_regions):
+                key = f"scope_region_{index}"
+                params[key] = f"{code}%"
+                pattern_parts.append(f"region_code LIKE :{key}")
+            scope_sql = " AND (" + " OR ".join(pattern_parts) + ")"
+        else:
+            scope_sql = " AND FALSE"
         exclude_codes = [str(code).strip() for code in (exclude_dkbms or []) if str(code).strip()]
         exclude_sql = ""
         if exclude_codes:
@@ -529,6 +533,11 @@ class SurveyServiceParcelGeometryMixin:
             raise
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="failed to save parcel geometry") from exc
+        # 图幅编号自动生成：随图形写入重算（派生字段，2026-12-04）。
+        if table_name == "survey_dk_result":
+            from app.services.survey.image_number import refresh_parcel_image_numbers
+
+            refresh_parcel_image_numbers(db, [row_id])
 
     def _normalize_split_geometry(self, geometry: dict | None) -> dict | None:
         if geometry is None:

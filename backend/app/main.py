@@ -134,6 +134,12 @@ async def _proxy_geoserver_request(request: Request, path: str) -> Response:
 async def lifespan(_: FastAPI):
     setup_logging()
     bootstrap_database()
+    # ⛔ mdb 权属包读取依赖 64 位 ACE ODBC 驱动：启动时自检，缺失则用随包
+    # 安装器 datas/accessdatabaseengine_X64.exe 静默补装（桌面弹一次 UAC）。
+    # 安装失败不阻断启动——mdb 导入接口会给出带安装器路径的明确报错。
+    from app.core.ace_driver import ensure_access_driver
+
+    ensure_access_driver()
     yield
 
 

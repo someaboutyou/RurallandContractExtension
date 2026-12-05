@@ -8,7 +8,6 @@ from app.core.config import settings
 from app.db import base as _base  # noqa: F401  Ensures all ORM models are registered.
 from app.models.base import TenantScopedMixin
 from app.services.data_access_service import data_access_service
-from app.core.license import license_validator
 
 engine = create_engine(settings.sqlalchemy_database_uri, echo=False, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
@@ -27,19 +26,29 @@ def set_current_user(session: Session, user) -> None:
     session.info["current_user_region_permissions"] = region_permissions
 
 
-def _system_scope_criteria(cls, tenant_param, region_pattern_param, region_code_param):
-    """系统授权（license）的可见范围：后代行 + 祖先行。
+def _system_scope_criteria(cls, tenant_param, region_patterns_param, region_codes_param, *, multi_tenant: bool = False):
+    """系统授权（license）的可见范围：后代行 + 祖先行（2026-12-05 方案 B 支持多区域码）。
 
-    - 后代（``region_code LIKE '<授权码>%'``）：常规路径，授权范围内的数据行；
-    - 祖先（``'<授权码>' LIKE region_code || '%'``）：容器行——导入批次/调查
-      批次等用户手选区域的记录，授权到镇（321324100）时批次建到县（321324）。
-      与写闸 _region_in_write_scope 同口径。邻镇等无前缀关系的行依旧不可见。
+    - 后代（``region_code LIKE any_(授权码数组)``）：常规路径，任一授权范围内的数据行；
+    - 祖先（``存在授权码以行区域码开头``）：容器行——导入批次/调查批次等用户手选
+      区域的记录，授权到镇（321324100）时批次建到县（321324）。与写闸
+      _region_in_write_scope 同口径。邻镇等无前缀关系的行依旧不可见。
+
+    祖先判定复用 _user_scope_criteria 的 ``unnest(授权码数组) + EXISTS`` 写法，
+    避免 OR 展开（见其 docstring 的 ⛔ column_valued() 坑）。多区域授权约束在
+    同一县内，tenant 参数正常为单值；len(tenants) > 1 时兜底用 expanding IN。
     """
+    tenant_condition = (
+        cls.tenant_code.in_(tenant_param) if multi_tenant else cls.tenant_code == tenant_param
+    )
+    ancestor_code = func.unnest(region_codes_param).column_valued()
     return and_(
-        cls.tenant_code == tenant_param,
+        tenant_condition,
         or_(
-            cls.region_code.like(region_pattern_param),
-            region_code_param.like(cls.region_code + "%"),
+            cls.region_code.like(any_(region_patterns_param)),
+            exists(
+                select(1).where(ancestor_code.like(cls.region_code + "%"))
+            ),
         ),
     )
 
@@ -73,15 +82,41 @@ def _add_tenant_scope(execute_state):
     if not execute_state.is_select or execute_state.execution_options.get("skip_tenant_scope"):
         return
     
-    authorized_region = data_access_service.normalize_region_code(license_validator.get_authorized_region_code())
-    if authorized_region:
-        system_tenant_param = bindparam("sys_tenant_code", value=authorized_region[:6])
-        system_region_param = bindparam("sys_region_pattern", value=authorized_region + "%")
-        system_code_param = bindparam("sys_region_code", value=authorized_region, type_=String)
+    authorized_regions = data_access_service.get_system_region_codes()
+    if authorized_regions:
+        tenants = sorted({code[:6] for code in authorized_regions})
+        # ⛔ with_loader_criteria 的 lambdaSQL 缓存：闭包变量必须是可缓存 SQL 元素
+        # （bindparam 等）。multi_tenant 若作为闭包变量传入（用于 lambda 内 Python
+        # 分支改变 SQL 结构），SQLAlchemy 报 InvalidRequestError（2026-12-05 启动
+        # 崩溃实锤）；且同一 code object 的 lambda 跨分支会共享编译缓存串结构。
+        # 因此两个分支各自用独立 lambda 字面量，multi_tenant 以字面量写死，
+        # 闭包里只留 bindparam。
+        if len(tenants) == 1:
+            system_tenant_param = bindparam("sys_tenant_code", value=tenants[0])
+            system_criteria = lambda cls: _system_scope_criteria(
+                cls, system_tenant_param, system_patterns_param, system_codes_param,
+                multi_tenant=False,
+            )
+        else:  # 兜底：理论上多区域授权约束同县，不具名走向不会发生
+            system_tenant_param = bindparam("sys_tenant_codes", value=tenants, expanding=True)
+            system_criteria = lambda cls: _system_scope_criteria(
+                cls, system_tenant_param, system_patterns_param, system_codes_param,
+                multi_tenant=True,
+            )
+        system_patterns_param = bindparam(
+            "sys_region_patterns",
+            value=[code + "%" for code in authorized_regions],
+            type_=ARRAY(String),
+        )
+        system_codes_param = bindparam(
+            "sys_region_codes",
+            value=authorized_regions,
+            type_=ARRAY(String),
+        )
         execute_state.statement = execute_state.statement.options(
             with_loader_criteria(
                 TenantScopedMixin,
-                lambda cls: _system_scope_criteria(cls, system_tenant_param, system_region_param, system_code_param),
+                system_criteria,
                 include_aliases=True,
             )
         )
@@ -120,8 +155,8 @@ def _add_tenant_scope(execute_state):
 
 @event.listens_for(Session, "before_flush")
 def _fill_tenant_scope(session, _flush_context, _instances):
-    # ===== 系统级授权检查 =====
-    authorized_region = data_access_service.normalize_region_code(license_validator.get_authorized_region_code())
+    # ===== 系统级授权检查（2026-12-05 方案 B：多区域授权任一命中即放行） =====
+    authorized_regions = data_access_service.get_system_region_codes()
     
     data_scope = session.info.get("current_user_data_scope")
     tenant_scope = session.info.get("current_user_tenant_code")
@@ -161,13 +196,13 @@ def _fill_tenant_scope(session, _flush_context, _instances):
         # → ensure_region_in_scope，严格 startswith）逐行拦截，此处放宽不构成
         # 数据写入的越权通道。
         if (
-            authorized_region
+            authorized_regions
             and region_code
-            and not _region_in_write_scope(region_code, authorized_region)
+            and not _regions_in_write_scope(region_code, authorized_regions)
         ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="系统授权范围为 {}，无法操作区域 {} 的数据".format(authorized_region, region_code)
+                detail="系统授权范围为 {}，无法操作区域 {} 的数据".format(",".join(authorized_regions), region_code)
             )
         if data_scope is not None:
             _validate_scope(data_scope, tenant_scope, permissions, item)
@@ -210,6 +245,11 @@ def _region_in_write_scope(region_code: str, authorized_region: str) -> bool:
     code = str(region_code)
     authorized = str(authorized_region)
     return code.startswith(authorized) or authorized.startswith(code)
+
+
+def _regions_in_write_scope(region_code: str, authorized_regions: list[str]) -> bool:
+    """多区域授权版写范围判定（2026-12-05 方案 B）：任一授权码命中即放行。"""
+    return any(_region_in_write_scope(region_code, authorized) for authorized in authorized_regions)
 
 
 def _validate_scope(data_scope: str, tenant_scope: str | None, permissions: tuple, item) -> None:

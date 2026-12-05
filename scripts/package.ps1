@@ -268,6 +268,19 @@ if (Test-Path (Join-Path $stylesSource "survey_dk_result.sld")) {
     throw "datas/geoserver-styles/survey_dk_result.sld not found. Packaging would ship GeoServer layers without styles (StyleNotDefined at request time). Restore the styles directory before packaging."
 }
 
+# ── ACE ODBC 安装器：datas 整体不随包走，但 mdb 权属包读取依赖 64 位 ACE 驱动 ──
+# 后端启动自检（backend/app/core/ace_driver.py）发现驱动缺失时会静默运行该安装器
+#（ShellExecute runas 提权，桌面弹一次 UAC）。缺它的症状：导入权属数据包时
+# pyodbc 报 IM002「未发现数据源名称并且未指定默认驱动程序」（2026-12-04 部署机实踩）。
+$aceSource = Join-Path $projectRoot "datas\accessdatabaseengine_X64.exe"
+if (Test-Path $aceSource) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $tempDir "datas") | Out-Null
+    Copy-Item -LiteralPath $aceSource -Destination (Join-Path $tempDir "datas\accessdatabaseengine_X64.exe") -Force
+    Write-Host "ACE installer copied: datas\accessdatabaseengine_X64.exe ($([math]::Round((Get-Item $aceSource).Length / 1MB, 1)) MB)"
+} else {
+    throw "datas/accessdatabaseengine_X64.exe not found. Package would fail mdb import on machines without the 64-bit Access driver (IM002 at connect time). Restore the installer before packaging."
+}
+
 # ── PostgreSQL bin 补 VC++ 运行库 DLL ────────────────────────────────
 # postgres.exe -> icuuc67.dll -> MSVCP140.dll：部署机没装 VC++ 2015-2022
 # 运行库时 postgres.exe 加载失败且无输出，initdb 报

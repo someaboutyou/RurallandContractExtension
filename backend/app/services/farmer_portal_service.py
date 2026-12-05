@@ -118,8 +118,9 @@ def _fmt_mu(value) -> str:
 
 
 def _license_tenant_code() -> str:
-    authorized = license_validator.get_authorized_region_code()
-    return (authorized or "")[:6]
+    # 多区域授权约束同县（2026-12-05 方案 B），任取一个授权码的前 6 位即租户码
+    authorized_codes = license_validator.get_authorized_region_codes()
+    return (authorized_codes[0] if authorized_codes else "")[:6]
 
 
 # ---------------------------------------------------------------------------

@@ -53,7 +53,12 @@
     </div>
 
     <div class="contractor-workspace" :class="{ 'dc-mode': isDataCenter }">
-      <SurveyBatchPanel ref="batchPanelRef" v-if="!isDataCenter" v-model="activeBatch" />
+      <SurveyBatchPanel
+        ref="batchPanelRef"
+        v-if="!isDataCenter"
+        v-model="activeBatch"
+        :initial-batch-id="presetBatchId"
+      />
 
       <div class="contractor-table-area">
         <div class="table-shell">
@@ -76,6 +81,24 @@
               <el-table-column prop="memberCount" label="家庭成员数" min-width="110" />
               <el-table-column prop="surveyorName" label="调查员" min-width="120" />
               <el-table-column prop="surveyDate" label="调查日期" min-width="120" />
+              <!-- assignedToName = 批次任务分派的系统用户（survey_cbf_base.assigned_to_name），
+                   与上面"调查员"列（调查表静态字段 cbfdcy）不同源 -->
+              <el-table-column prop="assignedToName" label="分配调查员" min-width="110" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.assignedToName || "-" }}</template>
+              </el-table-column>
+              <el-table-column prop="surveyBatchName" label="调查批次" min-width="160" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <el-link
+                    v-if="row.surveyBatchId"
+                    type="primary"
+                    :underline="false"
+                    @click="openBatchInSurveyCenter(row)"
+                  >
+                    {{ row.surveyBatchName || `批次#${row.surveyBatchId}` }}
+                  </el-link>
+                  <span v-else>{{ row.surveyBatchName || "-" }}</span>
+                </template>
+              </el-table-column>
               <el-table-column label="操作" fixed="right" min-width="200">
                 <template #default="{ row }">
                   <div class="table-actions">
@@ -150,7 +173,7 @@
 
 <script setup>
 import { onMounted, reactive, ref, computed, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElLoading, ElMessage, ElMessageBox } from "element-plus";
 
 import {
@@ -190,6 +213,19 @@ function handleSelectionChange(selection) {
 
 const authStore = useAuthStore();
 const canManage = computed(() => authStore.hasPermission("contractors.manage"));
+// 调查批次列跳转目标 /contractors 需要该权限；能进本页的账号必然已有，
+// 因此批次链接无需再按权限降级成纯文字。
+const router = useRouter();
+
+// ?batchId= 跳转预选（数据中心「调查批次」列点过来）：
+// 建库中心本页按该批次过滤，占位对象由 SurveyBatchPanel 预选逻辑补全。
+const presetBatchId = Number(route.query.batchId) || null;
+
+// 点批次名 → 建库中心「承包方管理」并预选该批次（本页读 ?batchId=）
+function openBatchInSurveyCenter(row) {
+  if (!row?.surveyBatchId) return;
+  router.push({ name: "contractors", query: { batchId: row.surveyBatchId } });
+}
 const { labelOf: contractorTypeLabel } = useDictionary("nyt2539_c16_contractor_type");
 
 const loading = ref(false);
@@ -699,6 +735,12 @@ onMounted(async () => {
   if (isDataCenter.value) {
     loadData();
     return;
+  }
+  // ?batchId= 跳转预选优先于「记住的批次」：直接按该批次过滤，占位对象
+  // 交给 SurveyBatchPanel 的预选逻辑补全（含 50 条外放宽重拉）。
+  if (presetBatchId) {
+    activeBatch.value = { id: presetBatchId };
+    return; // watch(activeBatch) 会带着 batchId 触发首次加载
   }
   try {
     const { data } = await fetchCurrentSurveyBatch();

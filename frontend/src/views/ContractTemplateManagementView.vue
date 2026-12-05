@@ -24,7 +24,12 @@
                 @click="selectTemplate(item)"
               >
                 <span class="template-item-title">{{ item.title }}</span>
-                <el-tag v-if="!item.available" type="danger" effect="plain" size="small">缺失</el-tag>
+                <span class="template-item-tags">
+                  <el-tag v-if="item.overrideCount" type="warning" effect="plain" size="small">
+                    {{ item.overrideCount }}个区域
+                  </el-tag>
+                  <el-tag v-if="!item.available" type="danger" effect="plain" size="small">缺失</el-tag>
+                </span>
               </div>
             </div>
             <el-empty
@@ -45,6 +50,48 @@
                 <template v-if="templateMeta.updatedAt">
                   · 最后更新：{{ formatDateTime(templateMeta.updatedAt) }} · {{ formatSize(templateMeta.size) }}
                 </template>
+              </div>
+              <div class="scope-row">
+                <span class="scope-label">适用范围</span>
+                <el-select
+                  v-model="selectedScope"
+                  class="scope-select"
+                  size="small"
+                  :loading="scopeLoading"
+                  :disabled="currentSharedMaster"
+                  @change="loadTemplate"
+                >
+                  <el-option label="默认模板（随包分发）" value="" />
+                  <el-option-group
+                    v-for="county in scopeGroups"
+                    :key="county.value"
+                    :label="county.label"
+                  >
+                    <el-option :value="county.value" :label="county.label" />
+                    <el-option
+                      v-for="town in county.children"
+                      :key="town.value"
+                      :value="town.value"
+                      :label="town.label"
+                    />
+                  </el-option-group>
+                </el-select>
+                <el-tag v-if="hitText" :type="hitTagType" effect="plain" size="small">
+                  {{ hitText }}
+                </el-tag>
+                <el-button
+                  v-if="canDeleteVariant"
+                  size="small"
+                  type="danger"
+                  plain
+                  :loading="deletingVariant"
+                  @click="handleDeleteVariant"
+                >
+                  删除本级定制
+                </el-button>
+                <span v-if="currentSharedMaster" class="shared-master-hint">
+                  三张调查表共用同一母版，打印按「地籍调查表模板（全册）」条目解析定制；如需定制请切换到该条目
+                </span>
               </div>
             </div>
             <div class="template-actions">
@@ -102,7 +149,7 @@
             type="info"
             show-icon
             :closable="false"
-            title="保存前会校验 Jinja 模板语法；保存后业务打印预览会使用新的模板文件。「下载空白Word」按当前模板以空白上下文渲染导出。"
+            title="保存前会校验 Jinja 语法并用样例数据试渲染；区域变体保存到数据库（升级不覆盖），默认模板保存到模板文件。「下载空白Word」按当前适用范围解析出的模板以空白上下文渲染导出。"
           />
           <el-alert
             v-if="currentItem?.note"
@@ -155,12 +202,15 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import qrcode from "qrcode-generator";
 
 import {
+  deleteTemplateOverride,
   downloadBlankTemplateWord,
   fetchContractTemplate,
   fetchPrintTemplates,
   previewContractTemplate,
+  saveTemplateOverride,
   updateContractTemplate,
 } from "../api/contractTemplate";
+import { fetchRegionTree } from "../api/region";
 import { fetchFarmerPortalUrl } from "../api/system";
 import { useAuthStore } from "../stores/auth";
 
@@ -258,6 +308,8 @@ function selectTemplate(item) {
   if (!item?.available || item.key === selectedKey.value) return;
   previewHtml.value = "";
   selectedKey.value = item.key;
+  // 共用母版条目（调查表三兄弟）不支持区域定制，切过来时清掉残留范围。
+  if (item.sharedMaster) selectedScope.value = "";
   loadTemplate();
 }
 
@@ -275,13 +327,86 @@ const templateMeta = reactive({
   name: "",
   updatedAt: "",
   size: 0,
+  hit: "",
+  hitRegionCode: "",
+  hitRegionName: "",
 });
+
+// ── 区域变体（模板多元化：镇码+key → 县码+key → 默认母版） ──
+const selectedScope = ref("");          // ""=默认模板；否则为县/镇行政区代码
+const scopeGroups = ref([]);            // 县（含镇 children）下拉分组
+const scopeLoading = ref(false);
+const deletingVariant = ref(false);
+
+async function loadScopeOptions() {
+  scopeLoading.value = true;
+  try {
+    const { data } = await fetchRegionTree("town");
+    const groups = [];
+    const walk = (nodes) => {
+      for (const node of nodes || []) {
+        if (node.level === "county") {
+          groups.push({
+            value: node.code,
+            label: `县级 · ${node.name}（${node.code}）`,
+            children: (node.children || [])
+              .filter((child) => child.level === "town")
+              .map((child) => ({
+                value: child.code,
+                label: `镇级 · ${child.name}（${child.code}）`,
+              })),
+          });
+        } else if (node.children?.length) {
+          walk(node.children);
+        }
+      }
+    };
+    walk(data?.data || []);
+    scopeGroups.value = groups;
+    // 选中区域已不在权限范围内时回落默认模板
+    if (
+      selectedScope.value &&
+      !groups.some(
+        (g) => g.value === selectedScope.value ||
+          g.children.some((t) => t.value === selectedScope.value),
+      )
+    ) {
+      selectedScope.value = "";
+      loadTemplate();
+    }
+  } catch {
+    /* 区域树加载失败不阻塞默认模板编辑 */
+  } finally {
+    scopeLoading.value = false;
+  }
+}
+
+const hitText = computed(() => {
+  if (!selectedScope.value) return "";
+  if (!templateMeta.hit || templateMeta.hit === "default") {
+    return "本级未定制 · 使用默认母版";
+  }
+  const levelText = templateMeta.hit === "county" ? "县级" : "镇级";
+  if (templateMeta.hitRegionCode === selectedScope.value) {
+    return `已定制（${levelText}）`;
+  }
+  return `本级未定制 · 命中${levelText}定制：${templateMeta.hitRegionName || templateMeta.hitRegionCode}`;
+});
+const hitTagType = computed(() =>
+  templateMeta.hitRegionCode === selectedScope.value ? "success" : "info",
+);
+const canDeleteVariant = computed(
+  () => !!selectedScope.value && templateMeta.hitRegionCode === selectedScope.value,
+);
+// 调查表三兄弟：共用母版，单表条目禁止区域定制（变体不会被业务打印消费）。
+const currentSharedMaster = computed(() => !!currentItem.value?.sharedMaster);
 
 onMounted(() => {
   refreshPortalUrl();
   if (canManage.value) {
     loadList();
     loadTemplate();
+    loadScopeOptions();
   }
 });
 
@@ -289,18 +414,27 @@ async function loadTemplate() {
   loading.value = true;
   templateMissing.value = false;
   try {
-    const { data } = await fetchContractTemplate(selectedKey.value);
+    const { data } = await fetchContractTemplate(
+      selectedKey.value,
+      selectedScope.value || undefined,
+    );
     const item = data.data || {};
     templateMeta.title = item.title || currentItem.value?.title || "";
     templateMeta.name = item.name || expectedFileName.value;
     templateMeta.updatedAt = item.updatedAt || "";
     templateMeta.size = item.size || 0;
+    templateMeta.hit = item.hit || "";
+    templateMeta.hitRegionCode = item.hitRegionCode || "";
+    templateMeta.hitRegionName = item.hitRegionName || "";
     editorContent.value = item.content || "";
   } catch (error) {
     templateMeta.title = currentItem.value?.title || "";
     templateMeta.name = expectedFileName.value;
     templateMeta.updatedAt = "";
     templateMeta.size = 0;
+    templateMeta.hit = "";
+    templateMeta.hitRegionCode = "";
+    templateMeta.hitRegionName = "";
     editorContent.value = "";
     if (error.response?.status === 404) {
       templateMissing.value = true;
@@ -369,7 +503,10 @@ async function handlePrintPoster() {
 async function handleDownloadBlankWord() {
   downloading.value = true;
   try {
-    const { data } = await downloadBlankTemplateWord(selectedKey.value);
+    const { data } = await downloadBlankTemplateWord(
+      selectedKey.value,
+      selectedScope.value || undefined,
+    );
     const filename = `${currentTitle.value.replace(/模板$/, "")}.docx`;
     const url = URL.createObjectURL(data);
     const link = document.createElement("a");
@@ -387,31 +524,68 @@ async function handleDownloadBlankWord() {
   }
 }
 
+function scopeLabel(code) {
+  for (const group of scopeGroups.value) {
+    if (group.value === code) return group.label;
+    const town = group.children.find((item) => item.value === code);
+    if (town) return town.label;
+  }
+  return code;
+}
+
 async function handleSave() {
+  // 共用母版条目（调查表三兄弟）不允许区域定制：业务打印按全册条目解析变体，
+  // 单表条目的变体不会被消费 —— 强制走默认母版保存。
+  const isVariant = !!selectedScope.value && !currentSharedMaster.value;
+  const message = isVariant
+    ? `保存后将作为「${scopeLabel(selectedScope.value)}」的定制模板，该区域打印/导出时优先使用（其他区域不受影响）。确定保存吗？`
+    : `保存后会覆盖当前${currentTitle.value}的默认母版（随包分发的模板文件，升级时可能被覆盖），并影响所有未定制区域的打印预览。确定保存吗？`;
   try {
-    await ElMessageBox.confirm(
-      `保存后会覆盖当前${currentTitle.value}，并影响后续业务打印预览。确定保存吗？`,
-      `保存${currentTitle.value}`,
-      { type: "warning" },
-    );
+    await ElMessageBox.confirm(message, `保存${currentTitle.value}`, { type: "warning" });
   } catch {
     return;
   }
 
   saving.value = true;
   try {
-    const { data } = await updateContractTemplate(selectedKey.value, { content: editorContent.value });
-    const item = data.data || {};
-    templateMeta.title = item.title || currentItem.value?.title || "";
-    templateMeta.name = item.name || expectedFileName.value;
-    templateMeta.updatedAt = item.updatedAt || "";
-    templateMeta.size = item.size || 0;
-    editorContent.value = item.content || editorContent.value;
-    ElMessage.success("打印模板已保存");
+    if (isVariant) {
+      await saveTemplateOverride(selectedKey.value, selectedScope.value, {
+        content: editorContent.value,
+      });
+      ElMessage.success(`已保存「${scopeLabel(selectedScope.value)}」定制模板`);
+    } else {
+      await updateContractTemplate(selectedKey.value, { content: editorContent.value });
+      ElMessage.success("打印模板已保存");
+    }
+    await loadTemplate();
+    loadList(); // 刷新左侧清单的区域定制数
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || "保存打印模板失败");
   } finally {
     saving.value = false;
+  }
+}
+
+async function handleDeleteVariant() {
+  try {
+    await ElMessageBox.confirm(
+      `删除后「${scopeLabel(selectedScope.value)}」将回落到上级/默认母版。确定删除吗？`,
+      "删除区域定制",
+      { type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  deletingVariant.value = true;
+  try {
+    await deleteTemplateOverride(selectedKey.value, selectedScope.value);
+    ElMessage.success("已删除区域定制，该区域回落默认母版");
+    await loadTemplate();
+    loadList();
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || "删除区域定制失败");
+  } finally {
+    deletingVariant.value = false;
   }
 }
 
@@ -517,6 +691,36 @@ function formatSize(value) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.template-item-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.scope-label {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.scope-select {
+  width: 300px;
+}
+
+.shared-master-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 /* ── 右侧编辑 ── */

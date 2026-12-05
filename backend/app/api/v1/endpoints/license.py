@@ -68,6 +68,7 @@ def get_license_status(response: Response) -> ApiResponse:
         data.update(
             {
                 "region_code": info.region_code,
+                "region_codes": info.region_codes,
                 "region_name": info.region_name,
                 "region_level": info.region_level,
                 "issued_at": info.issued_at.isoformat(),
@@ -80,12 +81,24 @@ def get_license_status(response: Response) -> ApiResponse:
 
 
 @router.post("/reload")
-def reload_license(_: None = Depends(require_license_upload_permission)) -> ApiResponse:
+def reload_license(
+    reset_clock: bool = False,
+    _: None = Depends(require_license_upload_permission),
+) -> ApiResponse:
     """
     热重载授权文件
 
     将新的 license.dat 放入 storage 目录后，调用此接口即可生效，无需重启后端。
+
+    reset_clock=true 时同时复位防时钟回拨水位（clock_guard），用于换机
+    重部署/整机迁移后旧水位误锁新环境的恢复场景；鉴权已由
+    require_license_upload_permission 把关，普通调用方传了也无效。
     """
+    if reset_clock:
+        from app.core.license.clock_guard import reset_watermark
+
+        reset_watermark()
+
     result = license_validator.reload()
 
     data = {
@@ -99,6 +112,7 @@ def reload_license(_: None = Depends(require_license_upload_permission)) -> ApiR
         data.update(
             {
                 "region_code": info.region_code,
+                "region_codes": info.region_codes,
                 "region_name": info.region_name,
                 "region_level": info.region_level,
             }
@@ -145,6 +159,7 @@ async def upload_license(
         data.update(
             {
                 "region_code": info.region_code,
+                "region_codes": info.region_codes,
                 "region_name": info.region_name,
                 "region_level": info.region_level,
             }

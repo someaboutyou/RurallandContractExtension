@@ -51,6 +51,7 @@ from app.models.user import User
 from app.paths import STORAGE_DIR
 from app.services.data_access_service import data_access_service
 from app.services.data_import_progress import data_import_progress
+from app.services.data_import.layer_display import layer_progress_message
 from app.services.geoserver_service import geoserver_service
 from app.services.survey.boundary import (
     POINT_CODE_PREFIX,
@@ -684,7 +685,21 @@ def read_mdb_table(mdb_path: str, table_name: str, *, optional: bool = False, al
         "Driver={Microsoft Access Driver (*.mdb, *.accdb)};"
         f"DBQ={mdb_path};"
     )
-    connection = pyodbc.connect(connection_string, ansi=False)
+    try:
+        connection = pyodbc.connect(connection_string, ansi=False)
+    except pyodbc.InterfaceError as exc:
+        # IM002 = 64 位 ACE ODBC 驱动未安装（本机启动自检失败/被跳过时走到这）
+        from app.core.ace_driver import INSTALLER_PATH
+
+        logger.exception("ACE ODBC driver unavailable for mdb read: mdb=%s", mdb_path)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=(
+                "未检测到 Access ODBC 驱动（64 位），无法读取权属 mdb。"
+                f"请运行随包安装器 {INSTALLER_PATH}（双击安装）后重启服务。"
+                f"原始错误：{exc}"
+            ),
+        ) from exc
     candidates = [table_name, *aliases]
     try:
         cursor = connection.cursor()
@@ -845,8 +860,9 @@ class _ProgressState:
             "failedRows": self.failed,
         }
         if current_layer:
+            # currentLayer 保留技术名（对账/日志），message 用业务可读中文
             payload["currentLayer"] = current_layer
-            payload["message"] = f"Processing {current_layer}"
+            payload["message"] = layer_progress_message(current_layer)
         if total_overrides:
             payload.update(total_overrides)
         data_import_progress.update(self.batch_id, **payload)
