@@ -1,4 +1,4 @@
-# 一键把本项目 frp 目录加入 Windows Defender 排除（frp 类工具常被误报为
+﻿# 一键把本项目 frp 目录加入 Windows Defender 排除（frp 类工具常被误报为
 # PUA:Win32/FRProxy，不加排除时 frpc.exe 无法启动，CreateProcess 报 WinError 5）。
 # 双击同目录 add-defender-exclusion.cmd 触发；脚本自提权（弹 UAC 确认框）。
 # 目标机部署后同样需要跑一次这个脚本。

@@ -23,6 +23,7 @@ from app.services.survey.exports import SurveyServiceExportsMixin
 from app.services.survey.excel_transfer import SurveyServiceExcelTransferMixin
 from app.services.survey.parcel_ops import SurveyServiceParcelOpsMixin
 from app.services.survey.parcel_geometry import SurveyServiceParcelGeometryMixin
+from app.services.survey.batch_split import SurveyServiceBatchSplitMixin
 from app.services.survey.household import SurveyServiceHouseholdMixin
 
 
@@ -44,6 +45,7 @@ class SurveyService(
     SurveyServiceExcelTransferMixin,
     SurveyServiceParcelOpsMixin,
     SurveyServiceParcelGeometryMixin,
+    SurveyServiceBatchSplitMixin,
     SurveyServiceHouseholdMixin,
 ):
     """Composed survey service - all methods from submodules."""

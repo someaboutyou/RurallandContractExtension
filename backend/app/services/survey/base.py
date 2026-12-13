@@ -138,6 +138,12 @@ class SurveyServiceBase:
     #   （见 `repositories/dashboard_repository.SURVEYED_TASK_STATUSES` 与
     #    `batch.py` 的 surveyed_count），那是"录过了"，这里是"录了但还没定案"。
     confirmable_survey_statuses = {"surveyed", "changed", "unchanged"}
+    # ---- 「已调查」统计口径（2026-12-12 定） ----
+    # changed / unchanged 是调查完成后的两种结论，confirmed 是复核通过，都属于"调查已落地"。
+    # ⛔ 与 `repositories/dashboard_repository.SURVEYED_TASK_STATUSES` 同源（那里是看板统计，
+    #    这里是承包方管理列表的「只看未调查」开关与状态列）；改一边必须改另一边。
+    # ⛔ 它**不等于** `confirmable_survey_statuses`：这里还包含 `confirmed`（已定案也是"录过了"）。
+    surveyed_task_statuses = {"surveyed", "changed", "unchanged", "confirmed"}
     # 定案态：只能由「确认调查结果」「跳过」两个动作写入，保存不得回退。
     terminal_survey_statuses = {"confirmed", "skipped"}
     # ---- 「已定案 ⇒ 不许再改数据」的编辑闸门（2026-09-27 定） ----

@@ -19,7 +19,8 @@ class UserRead(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str = Field(min_length=3, max_length=100)
+    # 用户名允许 2 位：兼容两字汉字姓名（如“李四”），无字符集限制
+    username: str = Field(min_length=2, max_length=100)
     realName: str = Field(min_length=2, max_length=100)
     password: str = Field(min_length=8, max_length=100)
     mobile: str | None = Field(default=None, max_length=32)
@@ -29,7 +30,7 @@ class UserCreate(BaseModel):
 
 
 class UserUpdate(BaseModel):
-    username: str = Field(min_length=3, max_length=100)
+    username: str = Field(min_length=2, max_length=100)
     realName: str = Field(min_length=2, max_length=100)
     mobile: str | None = Field(default=None, max_length=32)
     roleId: int

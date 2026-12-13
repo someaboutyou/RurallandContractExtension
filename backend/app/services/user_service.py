@@ -255,6 +255,12 @@ class UserService:
         if existed is not None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"组级区域已分配给其他用户：{code}")
 
+    # 「所属区域」允许的层级：tenants 只按县级建（ensure_tenants），省/市级区域的
+    # tenant_code 恒为 NULL——home region 落在省/市节点会让用户带 NULL 租户落库，
+    # 下次启动迁移回填 LEFT(code,6)=省/市码，撞 fk_users_tenant_code_tenants 外键、
+    # 后端启动失败（2026-12-12 部署机实锤）。
+    HOME_REGION_LEVELS = {"county", "town", "village", "group"}
+
     def _get_home_region_from_permissions(self, db: Session, permissions: list[UserRegionPermission]):
         """按授权集合推导 `users.region_id`（「所属区域」）。
 
@@ -269,14 +275,29 @@ class UserService:
 
         改为按 `(码长, 码)` 升序取：区域码越短层级越高，越能代表「家」；同层用码值兜底，
         结果**与提交顺序无关**、可重复。
+
+        ⛔ 候选码按序消费，**省/市级节点跳过**（HOME_REGION_LEVELS）：授权树勾了省级
+        全选时，旧行为会把 home region 定到省级行（tenant_code=NULL）；现在自动落到
+        集合里层级最低的县级（或以下）节点，授权集合没有任何县级以下节点才报 400。
         """
-        first_code = self._home_region_code(permissions)
-        if not first_code:
+        codes = sorted(
+            (permission.region_code for permission in permissions if permission.region_code),
+            key=lambda code: (len(code), code),
+        )
+        if not codes:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="至少需要配置一个数据权限区域")
-        lookup_code = first_code[:12] if len(first_code) >= 12 else first_code
-        region = region_repository.get_region_by_code(db, lookup_code)
+        region = None
+        for code in codes:
+            lookup_code = code[:12] if len(code) >= 12 else code
+            candidate = region_repository.get_region_by_code(db, lookup_code)
+            if candidate is not None and candidate.level in self.HOME_REGION_LEVELS:
+                region = candidate
+                break
         if region is None:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"数据权限区域不存在：{first_code}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"数据权限必须包含至少一个县级（或以下）区域：{codes[0]}",
+            )
         return region
 
     @staticmethod

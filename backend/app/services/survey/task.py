@@ -31,17 +31,32 @@ class SurveyServiceTaskMixin:
         region_code: str | None,
         current_user: User,
         mine: bool = False,
+        survey_progress: str | None = None,
     ) -> dict:
+        """分页查询批次内承包方调查任务列表。
+
+        ``survey_progress`` 是「只看未调查 / 只看已调查」开关的服务端过滤：
+        - ``not_started``：只看未调查（``task_status = 'not_started'``）；
+        - ``surveyed``：只看已调查（``task_status`` 落在 ``surveyed_task_statuses``）。
+
+        响应额外携带 ``surveySummary``（批次内未调查 / 已调查户数，与当前列表同一
+        权限口径、但不受关键词影响），供列表上方开关旁的计数展示。
+        """
         batch = self._ensure_batch(db, batch_id)
         normalized_region_code = data_access_service.normalize_region_code(region_code)
         effective_region_code = normalized_region_code or data_access_service.normalize_region_code(batch.region_code)
         if normalized_region_code:
             data_access_service.ensure_region_filter_in_scope(current_user, normalized_region_code)
-        filters = self._tenant_filters(SurveyCbfBase, current_user)
-        filters.append(SurveyCbfBase.batch_id == batch_id)
-        filters.extend(data_access_service.build_code_scope_filters(SurveyCbfBase.cbfbm, current_user))
-        if effective_region_code:
-            filters.append(SurveyCbfBase.cbfbm.like(f"{effective_region_code}%"))
+        # 权限过滤（租户 + 批次 + 用户 scope + 区域前缀 + mine）与状态/关键词过滤分开构建：
+        # 「只看未调查」开关旁的 surveySummary 要展示**批次底数**，必须用纯权限过滤统计，
+        # 不能被列表当前的状态条件（not_started / surveyed）污染。
+        permission_filters = self._list_task_scope_filters(
+            batch_id, effective_region_code, current_user, mine=mine
+        )
+        # ⛔ summary 必须在叠加 keyword / 状态条件**之前**算：开关旁要展示的是整个
+        # 批次的底数，而不是"当前搜索结果里"的数。
+        survey_summary = self._batch_survey_summary(db, permission_filters, current_user)
+        filters = list(permission_filters)
         if keyword:
             pattern = f"%{keyword.strip()}%"
             # base 保持"批次基线"，改名/改码后它仍是旧值 —— 只按 base 搜会让
@@ -105,11 +120,15 @@ class SurveyServiceTaskMixin:
             filters.append(or_(*conditions))
         if task_status:
             filters.append(SurveyCbfBase.task_status == task_status)
+        elif survey_progress == "not_started":
+            # 「只看未调查」开关：精确取 not_started（脏值/空不掺和，
+            # 口径与批次卡片 notStartedCount 一致）。
+            filters.append(SurveyCbfBase.task_status == "not_started")
+        elif survey_progress == "surveyed":
+            # 「只看已调查」：统计口径 = surveyed_task_statuses（含 confirmed）。
+            filters.append(SurveyCbfBase.task_status.in_(sorted(self.surveyed_task_statuses)))
         else:
             filters.append(SurveyCbfBase.task_status != "deregistered")
-        if mine:
-            # 串户调查场景：外业调查员只看自己名下的户。
-            filters.append(SurveyCbfBase.assigned_to == current_user.id)
 
         task_count_stmt = (
             select(func.count(SurveyCbfBase.id))
@@ -125,7 +144,7 @@ class SurveyServiceTaskMixin:
             .execution_options(skip_tenant_scope=True)
         )
         logger.info(
-            "Survey task query params: batch_id=%s requested_region=%s effective_region=%s page=%s page_size=%s keyword=%s task_status=%s mine=%s",
+            "Survey task query params: batch_id=%s requested_region=%s effective_region=%s page=%s page_size=%s keyword=%s task_status=%s survey_progress=%s mine=%s",
             batch.id,
             normalized_region_code,
             effective_region_code,
@@ -133,6 +152,7 @@ class SurveyServiceTaskMixin:
             page_size,
             keyword,
             task_status,
+            survey_progress,
             mine,
         )
         self._log_sql(db, "survey_tasks.count", task_count_stmt)
@@ -154,6 +174,8 @@ class SurveyServiceTaskMixin:
                 effective_region_code,
                 current_user,
                 mine,
+                survey_progress=survey_progress,
+                survey_summary=survey_summary,
                 privileged=privileged,
             )
             if fallback["total"]:
@@ -175,7 +197,57 @@ class SurveyServiceTaskMixin:
             "total": total,
             "page": page,
             "pageSize": page_size,
+            "surveySummary": survey_summary,
         }
+
+
+    def _list_task_scope_filters(
+        self,
+        batch_id: int,
+        effective_region_code: str | None,
+        current_user: User,
+        mine: bool = False,
+    ) -> list:
+        """list_tasks 的**纯权限**过滤（租户 + 批次 + 用户 scope + 区域前缀 + mine）。
+
+        ⛔ 刻意不含关键词与状态条件：`_batch_survey_summary` 用它统计批次底数，
+        若叠加状态条件，开关开启时 summary 会变成"当前过滤结果里的计数"
+        （只看未调查时 surveyed 恒为 0），与「批次底数」语义不符。
+        """
+        filters = self._tenant_filters(SurveyCbfBase, current_user)
+        filters.append(SurveyCbfBase.batch_id == batch_id)
+        filters.extend(data_access_service.build_code_scope_filters(SurveyCbfBase.cbfbm, current_user))
+        if effective_region_code:
+            filters.append(SurveyCbfBase.cbfbm.like(f"{effective_region_code}%"))
+        if mine:
+            # 串户调查场景：外业调查员只看自己名下的户。
+            filters.append(SurveyCbfBase.assigned_to == current_user.id)
+        return filters
+
+
+    def _batch_survey_summary(self, db: Session, base_filters: list, current_user: User) -> dict:
+        """批次内「未调查 / 已调查」户数（供列表上方开关旁的计数）。
+
+        ``base_filters`` 是 list_tasks 已构建好的权限过滤（租户 + 用户 scope + 批次
+        + 区域前缀 + mine），这里**只叠加状态条件**，不叠加关键词——开关旁要展示
+        的是整个批次的底数。未调查口径 = ``task_status == 'not_started'``；
+        已调查口径 = ``surveyed_task_statuses``（surveyed/changed/unchanged/confirmed）。
+        """
+        counts = db.execute(
+            select(SurveyCbfBase.task_status, func.count(SurveyCbfBase.id))
+            .where(*base_filters)
+            .group_by(SurveyCbfBase.task_status)
+            .execution_options(skip_tenant_scope=True)
+        ).all()
+        surveyed = self.surveyed_task_statuses
+        not_started = 0
+        surveyed_count = 0
+        for status, count in counts:
+            if status == "not_started":
+                not_started += int(count or 0)
+            elif status in surveyed:
+                surveyed_count += int(count or 0)
+        return {"notStarted": not_started, "surveyed": surveyed_count}
 
 
     def list_deregistered_contractors(
@@ -297,6 +369,8 @@ class SurveyServiceTaskMixin:
         effective_region_code: str | None,
         current_user: User,
         mine: bool = False,
+        survey_progress: str | None = None,
+        survey_summary: dict | None = None,
         privileged: bool = False,
     ) -> dict:
         base_filters = self._tenant_filters(SurveyCbfBase, current_user)
@@ -351,11 +425,22 @@ class SurveyServiceTaskMixin:
         ]
         if task_status:
             rows = [item for item in rows if item["taskStatus"] == task_status]
+        elif survey_progress == "not_started":
+            rows = [item for item in rows if item["taskStatus"] == "not_started"]
+        elif survey_progress == "surveyed":
+            surveyed = self.surveyed_task_statuses
+            rows = [item for item in rows if item["taskStatus"] in surveyed]
         else:
             rows = [item for item in rows if item["taskStatus"] != "deregistered"]
         total = len(rows)
         rows = rows[(page - 1) * page_size : page * page_size]
-        return {"items": rows, "total": total, "page": page, "pageSize": page_size}
+        return {
+            "items": rows,
+            "total": total,
+            "page": page,
+            "pageSize": page_size,
+            "surveySummary": survey_summary or {},
+        }
 
 
     def skip_task(self, db: Session, batch_id: int, contractor_uid: str, skip_reason: str, current_user: User) -> dict:

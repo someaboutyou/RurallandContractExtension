@@ -1066,10 +1066,13 @@ const actionDisabled = computed(() => !props.canManage || props.isResultLocked |
 const exchangeableParcelCount = computed(() =>
   (props.parcels || []).filter((item) => !["removed", "split_source"].includes(item.resultStatus)).length,
 );
+// 地块表限高（2026-12-12 低分辨率适配）：非全屏时表格跟随 .parcel-list 的 flex 剩余高度，
+// 这里只设一个跟随视口的上限兜底（避免极端情况下表格把列表撑爆）；
+// 不再用 calc(92vh - 380px) 这种按视口猜的固定高度——猜错就出多条滚动条。
 const parcelTableMaxHeight = computed(() => (
   splitModeActive.value
     ? "340px"
-    : (isParcelFullscreen.value ? "calc(100vh - 240px)" : "calc(92vh - 380px)")
+    : (isParcelFullscreen.value ? "calc(100vh - 240px)" : "calc(88vh - 320px)")
 ));
 
 // --- Split parcel mode ---
@@ -1425,7 +1428,24 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.parcel-info-panel { min-height: 400px; }
+/* 面板高度跟随弹窗固定高度布局（2026-12-12 低分辨率适配）：
+   - 非全屏：面板撑满 survey-panel-body 可视区，parcel-layout 用 flex 分剩余高度，
+     地块表格在内部滚动，不再用 calc(92vh - 380px) 这种「按视口猜」的写死高度
+     （低分辨率下猜错就出现多条滚动条）；
+   - 面板自身不再纵向滚动，滚动只发生在地图容器与地块列表内部。 */
+.parcel-info-panel {
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  /* 默认不产生面板级滚动条：滚动只发生在地图容器与地块列表内部；
+     窄窗口（<960px）堆叠布局与极矮视口（<700px）在各自媒体查询里放开 auto 兜底。 */
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+@media (max-width: 960px), (max-height: 699px) {
+  .parcel-info-panel { overflow-y: auto; }
+}
 
 .parcel-toolbar {
   display: flex;
@@ -1519,7 +1539,11 @@ onBeforeUnmount(() => {
 .toolbar-lock-hint { color: #909399; font-size: 12px; }
 .toolbar-fullscreen-slot { margin-left: auto; }
 
-.parcel-layout { display: flex; gap: 12px; height: calc(92vh - 380px); min-height: 450px; }
+/* 地图 + 地块列表：非全屏时吃掉面板剩余高度（配合 .parcel-info-panel 的 flex 列布局），
+   不再用 calc(92vh - 380px) 按视口猜高度；地图 44% / 列表 56% 宽度不变。 */
+/* 最低高度兜底：视口过矮时宁可让面板整体滚动，也不把地图/列表压到不可用；
+   常规弹窗高度（≥700px 视口）下 flex 撑满，不触发该兜底。 */
+.parcel-layout { display: flex; gap: 12px; flex: 1 1 auto; min-height: 320px; }
 .parcel-info-panel.is-fullscreen {
   position: fixed;
   inset: 0;
@@ -1647,10 +1671,14 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  /* 地块多时表格在内部滚动（parcel-table 限高），详情卡也限高内滚；
+     列表本身不再整体滚动，避免「面板 + 列表 + 表格」多条竖向滚动条叠加。 */
+  overflow: hidden;
   padding-right: 2px;
 }
+/* 地块详情卡：最多占列表区 40% 高度，超出内部自滚（不再用 36vh 按视口猜），
+   表格与详情共享 parcel-list 的剩余高度。 */
+.parcel-detail { flex: 0 1 auto; max-height: 40%; min-height: 0; overflow-y: auto; }
 /* 农户位置纠错角标：锚点定位 + 所在单元格放开 overflow 裁切（角标悬浮在输入框上沿） */
 .parcel-list .fc-anchor {
   position: relative;
@@ -1677,7 +1705,9 @@ onBeforeUnmount(() => {
 .fc-parcel-mark:hover {
   background: #f78989;
 }
-.parcel-detail { flex-shrink: 0; max-height: 36vh; overflow-y: auto; border-radius: 4px; padding: 10px 12px; border: 1px solid #ebeef5; }
+/* 详情卡的高度/内滚策略见上方 .parcel-list 区块注释（flex 0 1 auto + max-height 40%），
+   此处只保留外观。 */
+.parcel-detail { border-radius: 4px; padding: 10px 12px; border: 1px solid #ebeef5; }
 .parcel-detail.is-removed { background: #f4f4f5; }
 .parcel-detail-title { color: #303133; font-size: 14px; font-weight: 600; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 /* 被禁用的按钮不触发鼠标事件，tooltip 的触发区要落在外面这层 span 上。 */
@@ -1832,9 +1862,17 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 960px) {
+  /* 窄窗口：地图/列表改上下堆叠、按内容自然展开，
+     此时面板整体滚动（.parcel-info-panel 的 auto 兜底）接管滚动。 */
+  .parcel-info-panel {
+    overflow-y: auto;
+  }
+
   .parcel-layout {
     flex-direction: column;
+    flex: none;
     height: auto;
+    min-height: 0;
   }
 
   .parcel-map-container {
@@ -1844,6 +1882,7 @@ onBeforeUnmount(() => {
   .parcel-list {
     width: 100%;
     flex: none;
+    overflow: visible;
   }
 
   .split-config-grid {

@@ -16,6 +16,24 @@ DB_NAME="${DATABASE_NAME:-erlunyanbao}"
 DB_USER="${DATABASE_USER:-RurallandContractExtension}"
 DB_PASSWORD="${DATABASE_PASSWORD:-RurallandContractExtension}"
 
+# 已初始化的数据目录：真实密码在初始化时保存（runtime/.state/runtime.env 或
+# .db-password）。环境变量未显式提供时自动回读，否则缺省密码认证失败会被
+# pg_isready 误报成「数据库连不上」（与 start-postgres.ps1 2026-12-13 修复同源）。
+if [[ "$DB_PASSWORD" == "RurallandContractExtension" && -f "$PG_DATA/PG_VERSION" ]]; then
+  if [[ -f "$STATE_DIR/runtime.env" ]]; then
+    _saved_pw="$(grep -E '^DATABASE_PASSWORD=' "$STATE_DIR/runtime.env" | head -1 | cut -d= -f2- | tr -d '\r' || true)"
+    if [[ -n "${_saved_pw:-}" ]]; then
+      DB_PASSWORD="$_saved_pw"
+    fi
+  fi
+  if [[ "$DB_PASSWORD" == "RurallandContractExtension" && -f "$STATE_DIR/.db-password" ]]; then
+    _saved_pw="$(head -1 "$STATE_DIR/.db-password" | tr -d '\r\n')"
+    if [[ -n "$_saved_pw" ]]; then
+      DB_PASSWORD="$_saved_pw"
+    fi
+  fi
+fi
+
 require_file() {
   if [[ ! -e "$1" ]]; then
     echo "$2" >&2
@@ -37,8 +55,12 @@ else
   if [[ ! -f "$PG_DATA/PG_VERSION" ]]; then
     # ⛔ 密码只许字母数字：!#$%&* 会打碎连接 URI（与 install.ps1 口径一致）
     DB_PASSWORD=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c24)
-    echo "Generated random database password (stored in runtime/.state/runtime.env)"
+    echo "Generated random database password (stored in runtime/.state/runtime.env and .db-password)"
     echo "$DB_PASSWORD" > "$STATE_DIR/.db-password"
+    # 同步写进 runtime.env（后端与 start-postgres.ps1 都从这里回读）。
+    touch "$STATE_DIR/runtime.env"
+    grep -qE '^DATABASE_PASSWORD=' "$STATE_DIR/runtime.env" 2>/dev/null || \
+      echo "DATABASE_PASSWORD=$DB_PASSWORD" >> "$STATE_DIR/runtime.env"
 
     PW_FILE="$LOG_DIR/.pgpass-init"
     printf '%s\n' "$DB_PASSWORD" > "$PW_FILE"

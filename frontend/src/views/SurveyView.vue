@@ -245,7 +245,11 @@ const batchAssigneeId = ref(null);
 const assigneeOptions = ref([]);
 const assigneeLoading = ref(false);
 const showAssigneeFilter = computed(() => isAdmin.value);
-const mineOnlyBatches = ref(false);
+// 非管理员默认只看「与我相关」的批次（我创建的 / 有户分给我的）：
+// 调查员登录后看到的应该是自己的活，而不是全区域的批次板子。
+// 注意这是归属过滤、不是区域筛选，不违反「多区域授权不许默认区域筛选」的
+// 铁律——勾掉后回到默认口径（授权区域 ∪ 与我相关），不会前缀筛掉授权区域。
+const mineOnlyBatches = ref(authStore.user?.dataScope !== "all");
 const showMineBatchFilter = computed(() => !isAdmin.value);
 const activeBatch = ref(null);
 const batchDialogVisible = ref(false);

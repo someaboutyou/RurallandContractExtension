@@ -1,4 +1,4 @@
-param(
+﻿param(
     # -Silent: run with no console window (launched by start-production-silent.vbs).
     # Startup output is captured to runtime\logs\startup-silent.log via transcript.
     [switch]$Silent

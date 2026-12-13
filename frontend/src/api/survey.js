@@ -624,6 +624,25 @@ export function splitSurveyParcel(batchId, contractorUid, payload) {
   return http.post(`/surveys/batches/${batchId}/results/${contractorUid}/split-parcel`, payload);
 }
 
+/** 批量创建地块：大地块多刀切割预览（压盖/面积校验，不入库）。 */
+export function previewBatchSplitParcels(batchId, payload) {
+  return http.post(`/surveys/batches/${batchId}/batch-split/preview`, payload);
+}
+
+/** 批量创建地块提交：单事务逐户创建地块并挂接承包户。 */
+export function commitBatchSplitParcels(batchId, payload) {
+  return http.post(`/surveys/batches/${batchId}/batch-split`, payload);
+}
+
+/** 农户分配 .xls 预览解析（证件号/姓名匹配批次承包户，不入库）。 */
+export function previewBatchAllocationXls(batchId, file) {
+  const form = new FormData();
+  form.append("file", file);
+  return http.post(`/surveys/batches/${batchId}/batch-split/allocation-preview`, form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+}
+
 export function swapSurveyParcels(batchId, contractorUid, payload) {
   return http.post(`/surveys/batches/${batchId}/results/${contractorUid}/swap-parcels`, payload);
 }

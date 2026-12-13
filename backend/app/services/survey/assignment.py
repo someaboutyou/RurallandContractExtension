@@ -255,6 +255,11 @@ class SurveyServiceAssignmentMixin:
         """批量分配或改派承包方调查任务。
 
         ``assigneeId`` 为 ``None`` 表示收回分配（回到未分配状态）。
+        ``entireBatch=True`` 表示整批改派：忽略 ``contractorUids``，把本批次
+        **全部**任务一次性换人——典型场景是调查员中途退出，整批移交给接手人。
+        整批模式不套 ``ASSIGN_BATCH_LIMIT``：批次按区域唯一，单批规模就是
+        一个村的户数（几百户量级），远够不到 65535 参数上限，逐行 set 后
+        一次 commit 即可。
         """
         batch = self._ensure_batch(db, batch_id)
         self._ensure_batch_assigner(batch, current_user)
@@ -262,17 +267,6 @@ class SurveyServiceAssignmentMixin:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="调查批次已结束，不能继续分配任务",
-            )
-
-        contractor_uids = [
-            uid for uid in dict.fromkeys(payload.get("contractorUids") or []) if uid
-        ]
-        if not contractor_uids:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="请选择要分配的承包方")
-        if len(contractor_uids) > ASSIGN_BATCH_LIMIT:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"单次最多分配 {ASSIGN_BATCH_LIMIT} 户，请分批操作",
             )
 
         assignee_id = payload.get("assigneeId")
@@ -290,16 +284,39 @@ class SurveyServiceAssignmentMixin:
                 )
             self._ensure_assignee_covers_batch(batch, assignee)
 
-        tasks = db.scalars(
-            select(SurveyCbfBase)
-            .where(
-                SurveyCbfBase.batch_id == batch_id,
-                SurveyCbfBase.contractor_uid.in_(contractor_uids),
-            )
-            .execution_options(skip_tenant_scope=True)
-        ).all()
-        found_uids = {item.contractor_uid for item in tasks}
-        missing_uids = [uid for uid in contractor_uids if uid not in found_uids]
+        missing_uids: list[str] = []
+        if payload.get("entireBatch"):
+            tasks = db.scalars(
+                select(SurveyCbfBase)
+                .where(SurveyCbfBase.batch_id == batch_id)
+                .execution_options(skip_tenant_scope=True)
+            ).all()
+            if not tasks:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="本批次暂无承包方任务，无法整批分配",
+                )
+        else:
+            contractor_uids = [
+                uid for uid in dict.fromkeys(payload.get("contractorUids") or []) if uid
+            ]
+            if not contractor_uids:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="请选择要分配的承包方")
+            if len(contractor_uids) > ASSIGN_BATCH_LIMIT:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"单次最多分配 {ASSIGN_BATCH_LIMIT} 户，请分批操作",
+                )
+            tasks = db.scalars(
+                select(SurveyCbfBase)
+                .where(
+                    SurveyCbfBase.batch_id == batch_id,
+                    SurveyCbfBase.contractor_uid.in_(contractor_uids),
+                )
+                .execution_options(skip_tenant_scope=True)
+            ).all()
+            found_uids = {item.contractor_uid for item in tasks}
+            missing_uids = [uid for uid in contractor_uids if uid not in found_uids]
 
         now = datetime.now(timezone.utc)
         for task in tasks:

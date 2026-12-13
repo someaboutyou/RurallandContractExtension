@@ -48,6 +48,17 @@
         @keyup.enter="loadBatches"
         @clear="loadBatches"
       />
+      <!-- 非管理员默认只看「与我相关」的批次：调查员的活是自己名下的户，
+           不是全区域批次板子。归属过滤而非区域筛选，勾掉即回到全量口径。 -->
+      <el-checkbox
+        v-if="!isAdmin"
+        v-model="mineOnly"
+        class="batch-mine-filter"
+        size="small"
+        @change="loadBatches"
+      >
+        只看与我相关
+      </el-checkbox>
 
       <div v-loading="loading" class="batch-card-list">
         <el-empty v-if="!filteredBatches.length && !loading" description="暂无调查批次" :image-size="64" />
@@ -103,6 +114,7 @@ import { computed, onMounted, ref } from "vue";
 import { Expand, Fold, Search } from "@element-plus/icons-vue";
 
 import { fetchSurveyBatches } from "../../api/survey";
+import { useAuthStore } from "../../stores/auth";
 
 const props = defineProps({
   /** 当前选中批次（完整批次对象或 null）。 */
@@ -121,6 +133,10 @@ const loading = ref(false);
 const batches = ref([]);
 const keyword = ref("");
 const surveyStatusFilter = ref("");
+// 与 /surveys 批次管理页同口径：非管理员默认只看与我相关（我创建 / 有户分给我）。
+const authStore = useAuthStore();
+const isAdmin = computed(() => authStore.user?.dataScope === "all");
+const mineOnly = ref(!isAdmin.value);
 
 function toggleCollapsed() {
   emit("update:collapsed", !props.collapsed);
@@ -182,6 +198,7 @@ async function loadBatches() {
       page: 1,
       page_size: 50,
       keyword: keyword.value || undefined,
+      mineOnly: mineOnly.value ? 1 : undefined,
     });
     batches.value = data.data.items || [];
     // ?batchId= 跳转预选（数据中心「调查批次」列点过来）：只在第一次加载时

@@ -82,12 +82,18 @@ watch(
 
 <style scoped>
 .plot-sketch-panel {
-  min-height: 400px;
+  /* 面板高度跟随弹窗固定高度布局（见 ContractorResultDialog 三层高度契约）：
+     预览区不再用 calc(92vh - …) 按视口猜高度，而是 flex 撑满弹窗剩余高度，
+     示意图 iframe 比预览区高时只在预览区内部滚动，不产生第二条竖向滚动条。 */
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 .plot-sketch-toolbar {
   align-items: center;
   display: flex;
+  flex: 0 0 auto;
   gap: 12px;
   justify-content: space-between;
   margin-bottom: 12px;
@@ -109,8 +115,9 @@ watch(
 .plot-sketch-preview {
   border: 1px solid #ebeef5;
   border-radius: 4px;
-  height: calc(92vh - 260px);
-  min-height: 560px;
+  /* 唯一滚动区：吃掉弹窗剩余高度；min-height 兜底，视口过矮时由外层 .survey-panel-body 兜底滚动 */
+  flex: 1 1 auto;
+  min-height: 260px;
   overflow: auto;
 }
 

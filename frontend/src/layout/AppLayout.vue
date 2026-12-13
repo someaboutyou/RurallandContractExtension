@@ -39,6 +39,28 @@
 
         <div class="user-panel">
           <el-popover
+            placement="bottom-end"
+            trigger="click"
+            :width="232"
+            popper-class="app-download-popover"
+            @show="buildServerQr"
+          >
+            <template #reference>
+              <button type="button" class="topbar-icon-button" aria-label="手机配机二维码">
+                <el-icon aria-hidden="true"><Connection /></el-icon>
+              </button>
+            </template>
+            <div class="app-download-panel">
+              <img v-if="serverQrUrl" :src="serverQrUrl" alt="服务器地址二维码" class="app-download-qr" />
+              <div class="app-download-url" :title="serverBase">{{ serverBase }}</div>
+              <div class="app-download-tip">手机 App「服务器设置 → 扫码填入」</div>
+              <div v-if="serverQrWarn" class="app-download-tip" :style="{ color: '#e6a23c' }">
+                {{ serverQrWarn }}
+              </div>
+            </div>
+          </el-popover>
+
+          <el-popover
             v-if="downloadUrl"
             placement="bottom-end"
             trigger="click"
@@ -125,7 +147,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Iphone, Setting } from "@element-plus/icons-vue";
+import { Connection, Iphone, Setting } from "@element-plus/icons-vue";
 import { useRoute, useRouter } from "vue-router";
 import qrcode from "qrcode-generator";
 
@@ -179,6 +201,28 @@ async function refreshDownloadUrl() {
   } catch {
     // 接口失败不打断页面，入口保持当前状态（首次失败 = 隐藏）
   }
+}
+
+// 「配机二维码」：当前页面地址就是手机要填的服务器根地址（PC 经局域网 IP /
+// 公网域名访问时 origin 天然正确）。回环地址访问时必须提示，否则手机扫了也连不上。
+const serverBase = ref("");
+const serverQrUrl = ref("");
+const serverQrWarn = ref("");
+
+function buildServerQr() {
+  serverBase.value = window.location.origin;
+  const { hostname, protocol } = window.location;
+  if (hostname === "localhost" || hostname === "127.0.0.1") {
+    serverQrWarn.value = "当前是本机回环地址，手机扫了也连不上；请改用局域网 IP 或公网地址打开本页";
+  } else if (protocol === "https:") {
+    serverQrWarn.value = "";
+  } else {
+    serverQrWarn.value = "内网地址：手机需与服务器在同一局域网";
+  }
+  const qr = qrcode(0, "M");
+  qr.addData(serverBase.value);
+  qr.make();
+  serverQrUrl.value = qr.createDataURL(8, 4);
 }
 
 const navItems = [

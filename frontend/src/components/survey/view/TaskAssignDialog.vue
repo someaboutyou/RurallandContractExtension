@@ -2,7 +2,15 @@
   <el-dialog
     append-to-body v-model="visible" title="分配调查任务" width="680px" top="6vh" destroy-on-close>
     <el-alert
-      v-if="rows.length"
+      v-if="scope === 'entire'"
+      :title="`整批分配：本批次全部 ${batchTaskCount} 户承包方（不限于当前勾选）`"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="assign-alert"
+    />
+    <el-alert
+      v-else-if="rows.length"
       :title="`已选择 ${rows.length} 户承包方`"
       type="info"
       :closable="false"
@@ -24,7 +32,17 @@
       class="assign-alert"
     />
 
-    <el-table :data="rows" border stripe size="small" max-height="260" class="assign-table">
+    <!-- 分配范围：勾选了行进来默认「勾选的户」，未勾选进来只有「整个批次」可选 -->
+    <el-form label-width="112px" class="assign-scope-form">
+      <el-form-item label="分配范围">
+        <el-radio-group v-model="scope">
+          <el-radio value="selected" :disabled="!rows.length">勾选的 {{ rows.length }} 户</el-radio>
+          <el-radio value="entire">整个批次（共 {{ batchTaskCount }} 户）</el-radio>
+        </el-radio-group>
+      </el-form-item>
+    </el-form>
+
+    <el-table v-if="scope === 'selected'" :data="rows" border stripe size="small" max-height="260" class="assign-table">
       <el-table-column prop="cbfbm" label="承包方编码" width="170" show-overflow-tooltip />
       <el-table-column prop="cbfmc" label="承包方姓名" min-width="110" show-overflow-tooltip />
       <el-table-column prop="cbfdz" label="承包方地址" min-width="180" show-overflow-tooltip />
@@ -79,7 +97,7 @@
 </template>
 
 <script setup>
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import { assignSurveyTasks, fetchAssignableUsers } from "../../../api/survey";
@@ -99,6 +117,12 @@ const usersLoading = ref(false);
 const usersError = ref("");
 const assigneeId = ref(null);
 const submitting = ref(false);
+// 分配范围：selected = 只改勾选的户；entire = 整批换人（后端 entireBatch=True）。
+// 未勾选行直接打开时只有整批可选，故默认值在 open() 里按勾选情况定。
+const scope = ref("selected");
+// 批次总户数：批次卡片/详情接口都带 taskCount（批次本身不存调查员字段，
+// 户数来自任务聚合），整批分配的文案与确认提示都用它。
+const batchTaskCount = computed(() => Number(props.activeBatch?.taskCount || 0));
 
 async function loadUsers() {
   if (!props.activeBatch?.id) {
@@ -121,12 +145,14 @@ async function loadUsers() {
 }
 
 async function handleSubmit(targetAssigneeId) {
-  if (!props.activeBatch?.id || !rows.value.length) return;
-  const contractorUids = rows.value.map((row) => row.contractorUid).filter(Boolean);
+  if (!props.activeBatch?.id) return;
+  const entire = scope.value === "entire";
+  if (!entire && !rows.value.length) return;
+  const countText = entire ? `全部 ${batchTaskCount.value} 户` : `${rows.value.length} 户`;
   const assignee = users.value.find((item) => item.id === targetAssigneeId);
   const confirmText = assignee
-    ? `确定把 ${contractorUids.length} 户承包方分配给「${assignee.realName}」吗？`
-    : `确定收回这 ${contractorUids.length} 户承包方的分配吗？收回后回到「未分配」状态。`;
+    ? `确定把${entire ? "本批次" : ""}${countText}承包方分配给「${assignee.realName}」吗？`
+    : `确定收回${entire ? "本批次" : ""}${countText}承包方的分配吗？收回后回到「未分配」状态。`;
   try {
     await ElMessageBox.confirm(confirmText, "分配调查任务", {
       type: "warning",
@@ -140,7 +166,8 @@ async function handleSubmit(targetAssigneeId) {
   submitting.value = true;
   try {
     const { data } = await assignSurveyTasks(props.activeBatch.id, {
-      contractorUids,
+      contractorUids: entire ? [] : rows.value.map((row) => row.contractorUid).filter(Boolean),
+      entireBatch: entire,
       assigneeId: targetAssigneeId ?? null,
     });
     const result = data.data || {};
@@ -160,6 +187,8 @@ async function handleSubmit(targetAssigneeId) {
 
 function open(selectedRows) {
   rows.value = [...(selectedRows || [])];
+  // 勾选了行进来默认只改勾选的户；工具栏按钮不勾选也能点（整批换人场景）。
+  scope.value = rows.value.length ? "selected" : "entire";
   assigneeId.value = null;
   visible.value = true;
   loadUsers();
@@ -179,6 +208,10 @@ defineExpose({ open });
 
 .assign-form {
   margin-top: 4px;
+}
+
+.assign-scope-form {
+  margin-bottom: 4px;
 }
 
 .assign-option-meta {

@@ -23,9 +23,12 @@ from app.services.data_access_service import data_access_service
 
 logger = logging.getLogger(__name__)
 
-#: 「已调查」口径：与 `services/survey/batch.py::_serialize_batch` 保持同源。
-#: changed / unchanged 是调查完成后的两种结论，confirmed 是复核通过，都属于"调查已落地"。
-SURVEYED_TASK_STATUSES = ("surveyed", "changed", "unchanged", "confirmed")
+# 「已调查」口径唯一来源：`services/survey/base.py::SurveyServiceBase.surveyed_task_statuses`
+# （changed / unchanged 是调查完成后的两种结论，confirmed 是复核通过，都属于"调查已落地"）。
+# 此处只做导入别名，避免两份字面量各自漂移。
+from app.services.survey.base import SurveyServiceBase
+
+SURVEYED_TASK_STATUSES = tuple(sorted(SurveyServiceBase.surveyed_task_statuses))
 
 #: 任务状态展示顺序与配色（tone 由前端映射成具体色值）。
 TASK_STATUS_META = [

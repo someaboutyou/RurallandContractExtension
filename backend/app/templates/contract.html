@@ -347,6 +347,24 @@
     }
     .no-print { display: none; }
   }
+  /* 屏幕预览模式（iframe 预览专用）：
+     合同是 A4 固定版式（210mm ≈ 794px、每页 min-height 297mm ≈ 1123px），
+     直接塞进弹窗预览 iframe 会出现「一条贯穿预览框的超长滚动条」。
+     这里只在屏幕下生效：页宽自适应 iframe、去掉每页大块留白与阴影，
+     让预览框内只保留一条正常的短滚动条。打印输出不受影响。 */
+  @media screen {
+    .page,
+    .page.landscape {
+      width: 100%;
+      min-height: 0;
+      margin: 0 0 10px 0;
+      box-shadow: none;
+      page-break-after: auto;
+    }
+    .cover { padding: 18mm 17mm; }
+    .cover-title { margin-top: 40mm; }
+    .cover-org { bottom: 30mm; }
+  }
 </style>
 </head>
 <body>

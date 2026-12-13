@@ -1633,6 +1633,21 @@ def _upgrade_users(engine: Engine) -> None:
         if drop_region_not_null:
             connection.exec_driver_sql("ALTER TABLE users ALTER COLUMN region_id DROP NOT NULL")
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_users_tenant_code ON users(tenant_code)")
+        # ⛔ 回填前先补县级租户：业务导入（sync_regions_from_business_codes）建的
+        # 县级区域在导入会话内可能还没有对应 tenants 行，直接回填 users.tenant_code
+        # 会撞 fk_users_tenant_code_tenants 外键，后端启动直接失败（2026-12-12 部署机实锤）。
+        connection.exec_driver_sql(
+            """
+            INSERT INTO tenants (code, name, region_code, status)
+            SELECT LEFT(r.code, 6), r.name, r.code, 'active'
+            FROM regions AS r
+            WHERE r.level = 'county'
+              AND NOT EXISTS (SELECT 1 FROM tenants AS t WHERE t.code = LEFT(r.code, 6))
+            """
+        )
+        # ⛔ 回填只认县级及以下：省（150000）/市（150500）节点不建租户（tenants 只按
+        # 县级建，ensure_tenants 同口径）。所属区域落在省/市的用户保持 tenant_code=NULL
+        # （NULL 不参与外键校验），照旧回填成省/市码会必然违约。
         connection.exec_driver_sql(
             """
             UPDATE users AS u
@@ -1640,6 +1655,8 @@ def _upgrade_users(engine: Engine) -> None:
             FROM regions AS r
             WHERE u.region_id = r.id
               AND u.tenant_code IS NULL
+              AND r.level IN ('county', 'town', 'village', 'group')
+              AND EXISTS (SELECT 1 FROM tenants AS t WHERE t.code = LEFT(r.code, 6))
             """
         )
 

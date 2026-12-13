@@ -1455,9 +1455,29 @@ defineExpose({ openForResult, openForCreate });
 </script>
 
 <style scoped>
-/* 调查详情弹窗：压缩头/尾/正文留白，正文内部滚动，避免整页被弹窗撑高。 */
+/* 调查详情弹窗：固定高度 + 单一滚动区。
+   低分辨率适配口径（2026-12-12 收口）：
+   - 弹窗本体固定高度（88vh，低屏 860px 以下收窄为 94vh），不随内容撑高；
+   - 头部 / 工具栏 / 面板页签 / 底部按钮全部固定，只有 .survey-panel-body 一个纵向滚动区；
+   - 成员表、地块表各自在表格内部滚动（见各自组件），不再出现「页面 + 正文 + 表格」多条竖向滚动条。 */
+:global(.contractor-result-dialog.el-dialog) {
+  display: flex;
+  flex-direction: column;
+  height: 88vh;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+/* 低分辨率（笔记本 1366×768 等）：弹窗尽量占满可视高度，把滚动区留给内容。 */
+@media (max-height: 860px) {
+  :global(.contractor-result-dialog.el-dialog) {
+    height: 94vh;
+  }
+}
+
 :global(.contractor-result-dialog .el-dialog__header) {
-  padding: 12px 18px 8px;
+  flex: 0 0 auto;
+  padding: 10px 18px 6px;
   margin-right: 0;
 }
 
@@ -1467,17 +1487,21 @@ defineExpose({ openForResult, openForCreate });
 }
 
 :global(.contractor-result-dialog .el-dialog__body) {
-  max-height: calc(100vh - 120px);
-  overflow-y: auto;
-  padding: 8px 18px 4px;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 6px 18px 4px;
 }
 
 :global(.contractor-result-dialog .el-dialog__footer) {
+  flex: 0 0 auto;
   padding: 8px 18px 12px;
   border-top: 1px solid var(--line);
 }
 
-.survey-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 8px; }
+.survey-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 8px; flex: 0 0 auto; }
 .toolbar-print { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .survey-dialog-form { margin-top: 16px; }
 .snapshot-member-title { color: #334155; font-size: 14px; font-weight: 700; margin: 16px 0 10px; }
@@ -1485,8 +1509,9 @@ defineExpose({ openForResult, openForCreate });
 .phase2-actions, .phase2-upload { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .phase2-form { margin: 10px 0; }
 .phase2-submit { margin-top: 10px; }
-.pending-operation-alert { margin-bottom: 8px; }
-.pending-operation-list { display: flex; flex-direction: column; gap: 6px; margin: -2px 0 8px; }
+.pending-operation-alert { margin-bottom: 8px; flex: 0 0 auto; }
+/* 待保存操作列表自己限高滚动，避免把下方面板内容挤出可视区（低分辨率关键项）。 */
+.pending-operation-list { display: flex; flex-direction: column; gap: 6px; margin: -2px 0 8px; max-height: 96px; overflow-y: auto; flex: 0 0 auto; }
 .pending-operation-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px; border: 1px solid #f3d19e; border-radius: 6px; background: #fdf6ec; }
 .pending-operation-text { color: #8a5a12; font-size: 13px; }
 
@@ -1562,6 +1587,7 @@ defineExpose({ openForResult, openForCreate });
   gap: 6px;
   width: 100%;
   margin-bottom: 8px;
+  flex: 0 0 auto;
 }
 
 .survey-panel-switch :deep(.el-button) {
@@ -1599,8 +1625,15 @@ defineExpose({ openForResult, openForCreate });
   border-color: #e7eef6;
 }
 
+/* 面板内容区：弹窗内唯一的纵向滚动区。面板自身撑满剩余高度，
+   成员表/地块表/附件表在各自组件内部滚动，这里不再产生第二条滚动条。 */
 .survey-panel-body {
-  min-height: 180px;
+  flex: 1 1 auto;
+  min-height: 160px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
 }
 
 @media (max-width: 860px) {
@@ -1609,8 +1642,21 @@ defineExpose({ openForResult, openForCreate });
   }
 }
 
+/* 面板 section 不被压缩（flex-shrink:0），内容超高时把 .survey-panel-body
+   撑出外层滚动条（弹窗内唯一的滚动区），section 自身不裁剪、不产生第二条滚动条。
+   成员表/地块表等固定高度的面板不受影响（它们内部自滚，section 自然占满）。 */
 .survey-panel-section {
   min-height: 0;
+  flex: 1 0 auto;
+  overflow: visible;
+}
+
+/* 极矮视口（<700px）下允许 section 自然高度，由面板内部兜底滚动。 */
+@media (max-height: 699px) {
+  .survey-panel-section {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
 }
 </style>
 

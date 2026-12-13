@@ -56,6 +56,7 @@ from app.schemas.survey import (
     SurveySplitHouseholdRequest,
     SurveyMergeHouseholdRequest,
     SurveyCurrentBatchUpdate,
+    SurveyBatchSplitRequest,
     ContractorBatchMaintainRequest,
     ContractorDocumentExportRequest,
     ContractorLockRequest,
@@ -187,12 +188,21 @@ def list_survey_tasks(
     page_size: int = Query(default=20, ge=1, le=200),
     keyword: str | None = Query(default=None),
     task_status: str | None = Query(default=None, alias="taskStatus"),
+    survey_progress: str | None = Query(
+        default=None,
+        alias="surveyProgress",
+        description="按调查进度过滤：not_started=只看未调查，surveyed=只看已调查（含已确认）",
+    ),
     region_code: str | None = Query(default=None, alias="regionCode"),
     mine: bool = Query(default=False, description="只看分配给当前用户的任务"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("contractors.view")),
 ):
-    """分页查询批次内承包方调查任务列表。"""
+    """分页查询批次内承包方调查任务列表。
+
+    响应额外携带 ``surveySummary``（批次内未调查 / 已调查户数，按当前数据权限口径），
+    供承包方管理页在列表上方展示「只看未调查」开关旁的计数。
+    """
     return {
         "data": survey_service.list_tasks(
             db,
@@ -201,6 +211,7 @@ def list_survey_tasks(
             page_size=page_size,
             keyword=keyword,
             task_status=task_status,
+            survey_progress=survey_progress,
             region_code=region_code,
             current_user=current_user,
             mine=mine,
@@ -2741,3 +2752,52 @@ def export_survey_quality_check_records(
             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
         },
     )
+
+
+# ── 批量创建地块（大地块分割 → 多户挂接） ─────────────────────────
+
+
+@router.post("/batches/{batch_id}/batch-split/preview", response_model=ApiResponse[dict])
+def preview_batch_split_parcels(
+    batch_id: int,
+    payload: SurveyBatchSplitRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("contractors.manage")),
+):
+    """批量创建地块预览：大地块多刀切割 + 压盖/面积勾稽校验（不入库）。"""
+    return {
+        "data": survey_service.preview_batch_split(
+            db, batch_id, payload.model_dump(), current_user,
+        )
+    }
+
+
+@router.post("/batches/{batch_id}/batch-split", response_model=ApiResponse[dict])
+def commit_batch_split_parcels(
+    batch_id: int,
+    payload: SurveyBatchSplitRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("contractors.manage")),
+):
+    """批量创建地块提交：单事务内逐户创建地块+图形+挂接关系+变更记录。"""
+    return {
+        "data": survey_service.commit_batch_split(
+            db, batch_id, payload.model_dump(), current_user,
+        )
+    }
+
+
+@router.post("/batches/{batch_id}/batch-split/allocation-preview")
+async def preview_batch_split_allocation_xls(
+    batch_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("contractors.manage")),
+):
+    """预览农户分配 .xls 导入内容（证件号/姓名匹配批次承包户，不入库）。"""
+    content = await file.read()
+    return {
+        "data": survey_service.preview_batch_allocation_xls(
+            db, batch_id, current_user, content,
+        )
+    }

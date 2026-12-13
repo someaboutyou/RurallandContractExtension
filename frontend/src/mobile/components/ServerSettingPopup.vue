@@ -25,6 +25,13 @@
         />
       </van-cell-group>
 
+      <div class="m-server__scan-row">
+        <van-button size="small" round plain icon="scan" :loading="scanning" @click="onScan">
+          扫码填入
+        </van-button>
+        <span class="m-server__scan-hint">扫控制中心出示的「服务器地址二维码」</span>
+      </div>
+
       <div class="m-server__preview">
         <p class="m-server__preview-label">保存后接口地址</p>
         <code class="m-server__preview-value">{{ previewApiBase }}</code>
@@ -44,6 +51,16 @@
       </p>
     </div>
   </van-popup>
+
+  <!-- 扫码取景层独立 teleport 到 body：底部弹层本身不是全屏，取景层要盖住整个屏幕 -->
+  <Teleport to="body">
+    <QrScanOverlay
+      v-if="scannerVisible"
+      :verify="onQrDetected"
+      @close="scannerVisible = false"
+      @fallback="onScannerFallback"
+    />
+  </Teleport>
 </template>
 
 <script setup>
@@ -60,8 +77,10 @@
  * - 这一步同时能暴露后端 CORS 白名单没放行 `http://localhost` 的情况
  *   （表现为 fetch 直接被拦，而不是返回 HTTP 错误码）。
  */
-import { computed, ref, watch } from "vue";
-import { getServerBase, resolveApiBase, setServerBase, validateServerBase } from "../../api/serverConfig";
+import { computed, ref, watch, Teleport } from "vue";
+import { getServerBase, normalizeServerBase, resolveApiBase, setServerBase, validateServerBase } from "../../api/serverConfig";
+import { scanQrCode } from "../qr";
+import QrScanOverlay from "./QrScanOverlay.vue";
 import { VanButton, VanCellGroup, VanField, VanPopup, showToast } from "../ui.js";
 
 const props = defineProps({
@@ -72,6 +91,48 @@ const emit = defineEmits(["update:show", "saved"]);
 const input = ref("");
 const inputError = ref("");
 const saving = ref(false);
+const scanning = ref(false);
+
+const scannerVisible = ref(false);
+
+/** 打开实时扫码取景层：识别到二维码自动关闭并回填 */
+function onScan() {
+  scannerVisible.value = true;
+}
+
+/** 取景层每帧解出文本后调用：合法地址回填、返回 true 让它结束；非法继续扫 */
+function onQrDetected(text) {
+  const error = validateServerBase(text);
+  if (error) {
+    showToast({ message: `二维码内容不是服务器地址：${text}`, duration: 4000 });
+    return false;
+  }
+  input.value = normalizeServerBase(text);
+  inputError.value = "";
+  showToast("已识别，请确认后点「保存并检测连接」");
+  return true;
+}
+
+/** 摄像头不可用 / 用户点「拍照识别」：降级回原来的拍照 → 解码链路 */
+async function onScannerFallback() {
+  scannerVisible.value = false;
+  scanning.value = true;
+  try {
+    const text = await scanQrCode();
+    if (!text) {
+      showToast({ message: "没识别到二维码，请对准后重试", duration: 3000 });
+      return;
+    }
+    onQrDetected(text);
+  } catch (error) {
+    // 用户取消拍照（相机封装抛"未选择图片"）不算失败，静默返回
+    if (error?.message !== "未选择图片") {
+      showToast({ message: `扫码失败：${error?.message || "未知错误"}`, duration: 3000 });
+    }
+  } finally {
+    scanning.value = false;
+  }
+}
 
 // 每次打开时用已保存的值回填，避免上次输入的半成品残留
 watch(
@@ -197,6 +258,19 @@ function onReset() {
 
 .m-server__preview {
   margin: 14px 20px 0;
+}
+
+.m-server__scan-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 20px 0;
+}
+
+.m-server__scan-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #a6adbb;
 }
 
 .m-server__preview-label {

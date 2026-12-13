@@ -15,6 +15,22 @@ if ([string]::IsNullOrWhiteSpace($DbName)) { $DbName = "erlunyanbao" }
 if ([string]::IsNullOrWhiteSpace($DbUser)) { $DbUser = "RurallandContractExtension" }
 if ([string]::IsNullOrWhiteSpace($DbPassword)) { $DbPassword = "RurallandContractExtension" }
 
+# 已初始化的数据目录：真实密码保存在 runtime/.state/runtime.env（初始化时写入）。
+# 若仍用缺省密码做健康检查，psql 认证失败会被误报成「Database not found」并进入
+# 交互选择，非交互场景直接失败（2026-12-13 实锤）。因此只要默认值未被显式覆盖，
+# 就优先取 runtime.env 里保存的密码。
+if ($DbPassword -eq "RurallandContractExtension") {
+    $savedEnvFile = Join-Path (Split-Path -Parent $PSScriptRoot) "runtime\.state\runtime.env"
+    if (Test-Path -LiteralPath $savedEnvFile) {
+        $savedPassword = (Get-Content -Path $savedEnvFile -ErrorAction SilentlyContinue |
+            Where-Object { $_ -match '^DATABASE_PASSWORD=' } |
+            Select-Object -First 1) -replace '^DATABASE_PASSWORD=', ''
+        if (-not [string]::IsNullOrWhiteSpace($savedPassword)) {
+            $DbPassword = $savedPassword.Trim()
+        }
+    }
+}
+
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $runtimeRoot = Join-Path $projectRoot "runtime"
 $pgHomeReal = Join-Path $runtimeRoot "windows\postgresql"

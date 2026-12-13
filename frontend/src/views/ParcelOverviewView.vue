@@ -42,6 +42,15 @@
         >
           数据初始化{{ manageableSelectedCount ? `(${manageableSelectedCount})` : "" }}
         </el-button>
+        <el-button
+          v-if="canManage"
+          plain
+          type="success"
+          :disabled="!batchId"
+          @click="handleBatchSplit"
+        >
+          批量创建地块
+        </el-button>
         <el-dropdown
           trigger="click"
           :disabled="!manageableSelectedCount || exporting"
@@ -161,6 +170,9 @@
       @done="load"
     />
 
+    <!-- 批量创建地块：上传/绘制大地块 + 农户分配 Excel，按方向分割并逐户挂接 -->
+    <BatchSplitParcelsDialog ref="batchSplitDialogRef" :batch-id="batchId" :can-manage="canManage" @done="load" />
+
     <ParcelInitializeDialog
       v-model="initializeVisible"
       :rows="manageableSelectedRows"
@@ -197,6 +209,7 @@ import { zipSync } from "fflate";
 
 import AddParcelDialog from "../components/survey/AddParcelDialog.vue";
 import AttachOrphanDialog from "../components/survey/AttachOrphanDialog.vue";
+import BatchSplitParcelsDialog from "../components/survey/BatchSplitParcelsDialog.vue";
 import ParcelImportDialog from "../components/survey/ParcelImportDialog.vue";
 import ParcelInitializeDialog from "../components/survey/ParcelInitializeDialog.vue";
 import ParcelVectorExportDialog from "../components/survey/ParcelVectorExportDialog.vue";
@@ -861,6 +874,16 @@ async function load() {
 }
 
 const attachOrphanDialog = ref(null);
+
+const batchSplitDialogRef = ref(null);
+
+function handleBatchSplit() {
+  if (!batchId.value) {
+    ElMessage.warning("请先选择调查批次");
+    return;
+  }
+  batchSplitDialogRef.value?.open();
+}
 
 function handleAttachOrphans() {
   if (!batchId.value) {

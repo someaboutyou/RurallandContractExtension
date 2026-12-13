@@ -95,12 +95,16 @@
       <el-tabs v-model="contractTab" class="contract-view-tabs">
         <el-tab-pane label="电子合同" name="preview">
           <div class="contract-preview-wrapper">
-            <iframe
-              :srcdoc="detail?.renderedHtml || ''"
-              class="contract-iframe"
-              frameborder="0"
-              title="合同预览"
-            />
+            <div ref="previewWrapRef" class="contract-preview-fit">
+              <iframe
+                ref="previewFrameRef"
+                :srcdoc="previewHtml"
+                class="contract-iframe"
+                frameborder="0"
+                title="合同预览"
+                @load="onPreviewFrameLoad"
+              />
+            </div>
           </div>
         </el-tab-pane>
         <el-tab-pane :label="`合同附件（${attachments.length}）`" name="attachments">
@@ -137,7 +141,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { DocumentAdd, Download, Printer, Upload } from "@element-plus/icons-vue";
 import SurveyContractGenerateDialog from "./SurveyContractGenerateDialog.vue";
@@ -382,6 +386,110 @@ async function handleDelete(attId) {
   }
 }
 
+// 电子合同预览：在渲染好的合同 HTML 末尾注入一段仅「屏幕预览」生效的适配样式。
+// 合同母版是 A4 固定版式（页宽 210mm ≈ 794px、每页 min-height 297mm），
+// 塞进弹窗预览 iframe 会出现一条贯穿预览框的超长滚动条；注入的 @media screen
+// 把页宽改为自适应、去掉每页大块留白与阴影，让内容流式排版。
+// ⚠️ 不直接改 contract.html 母版：模板解析链「镇变体 → 县变体 → 默认母版」里
+// print_template_overrides 表的区域变体优先于母版文件，改母版对已建变体的区域不生效；
+// 且打印走 window.open 新窗口（非 iframe），注入样式天然不影响打印输出。
+const PREVIEW_SCREEN_CSS = `
+@media screen {
+  .page,
+  .page.landscape {
+    width: 100%;
+    min-height: 0;
+    margin: 0 0 10px 0;
+    box-shadow: none;
+    page-break-after: auto;
+  }
+  .cover { padding: 18mm 17mm; }
+  .cover-title { margin-top: 40mm; }
+  .cover-org { bottom: 30mm; }
+}`;
+
+const previewHtml = computed(() => {
+  const html = detail.value?.renderedHtml;
+  if (!html) return "";
+  return html.includes("</body>")
+    ? html.replace("</body>", `<style>${PREVIEW_SCREEN_CSS}</style></body>`)
+    : `${html}<style>${PREVIEW_SCREEN_CSS}</style>`;
+});
+
+// 「缩放到适合」：合同内容（794px 版心）等比缩放进预览框，iframe 内部与弹窗层
+// 都不出现滚动条。预览框高度由外层 flex 契约撑满剩余高度，这里只负责把内容
+// 缩进去：先按宽度缩放（表格不裁切），若缩放后内容仍高过预览框（整体缩放比 <1），
+// 改用「整份塞进一框」的整体缩放；窗口尺寸变化时由 ResizeObserver 重算。
+const PREVIEW_FIT_CSS = `
+<style id="contract-fit-style">
+html, body { overflow: hidden; }
+#contract-fit-wrap {
+  width: 794px;
+  transform-origin: 0 0;
+  margin: 0 auto;
+  padding-bottom: 12px;
+}
+</style>`;
+
+const previewWrapRef = ref(null);
+const previewFrameRef = ref(null);
+let previewResizeObserver = null;
+
+const applyFit = () => {
+  const wrapEl = previewWrapRef.value;
+  const iframe = previewFrameRef.value;
+  const ird = iframe?.contentDocument;
+  if (!wrapEl || !iframe || !ird) return;
+  const wrap = ird.getElementById("contract-fit-wrap");
+  if (!wrap) return;
+  const boxW = wrapEl.clientWidth;
+  if (!boxW) return;
+  // 以未缩放状态量内容尺寸
+  wrap.style.transform = "";
+  iframe.style.height = "";
+  const cw = Math.max(wrap.scrollWidth, 794);
+  const ch = wrap.scrollHeight;
+  // 宽度方向缩放：把版心（794px）缩到预览框宽，表格不裁切、不出横向滚动条。
+  // 高度不做「整份塞进小框」的极端缩放（会把字缩成几像素），iframe 高度跟随
+  // 内容视觉高度自然展开，竖向翻页交给弹窗层唯一滚动条。
+  const scale = Math.min(boxW / cw, 1);
+  wrap.style.transform = `scale(${scale})`;
+  iframe.style.height = `${Math.ceil(ch * scale)}px`;
+};
+
+const onPreviewFrameLoad = () => {
+  const iframe = previewFrameRef.value;
+  const ird = iframe?.contentDocument;
+  if (!ird || !ird.body) return;
+  if (!ird.getElementById("contract-fit-style")) {
+    ird.head.insertAdjacentHTML("beforeend", PREVIEW_FIT_CSS);
+  }
+  if (!ird.getElementById("contract-fit-wrap")) {
+    const wrap = ird.createElement("div");
+    wrap.id = "contract-fit-wrap";
+    while (ird.body.firstChild) wrap.appendChild(ird.body.firstChild);
+    ird.body.appendChild(wrap);
+  }
+  applyFit();
+};
+
+onMounted(() => {
+  previewResizeObserver = new ResizeObserver(() => requestAnimationFrame(applyFit));
+  if (previewWrapRef.value) previewResizeObserver.observe(previewWrapRef.value);
+});
+
+onBeforeUnmount(() => {
+  previewResizeObserver?.disconnect();
+});
+
+watch(
+  () => [props.contractorUid, props.batchId, () => detail.value?.cbhtbm],
+  () => {
+    // 合同数据/承包方变化后 iframe 会重新 load，这里再兜底一次重算
+    requestAnimationFrame(applyFit);
+  }
+);
+
 watch(
   () => [props.batchId, props.contractorUid],
   () => {
@@ -398,24 +506,50 @@ watch(activeCode, () => {
 
 <style scoped>
 .contract-info-panel {
-  min-height: 400px;
+  /* 面板高度跟随弹窗固定高度布局（见 ContractorResultDialog 三层高度契约）：
+     有合同信息时整体 flex 列布局；合同预览按内容自然高度展开，
+     超高时由弹窗层唯一滚动条（.survey-panel-body）翻页，面板自身不产生滚动条。 */
+  height: 100%;
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  overscroll-behavior: contain;
+}
+
+/* 极矮视口兜底：表单+预览实在放不下时退回面板整体滚动（默认收紧、异常放开） */
+@media (max-height: 699px) {
+  .contract-info-panel {
+    overflow-y: auto;
+  }
 }
 .contract-switch {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-bottom: 10px;
+  flex: 0 0 auto;
   flex-wrap: wrap;
 }
 .switch-label {
   font-size: 13px;
   color: #606266;
 }
+.contract-content {
+  /* 有合同信息时占满面板剩余高度，让预览区能 flex 撑满；
+     极矮视口（面板整体滚动兜底）下退回自然高度 */
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .contract-summary {
   margin-bottom: 12px;
+  flex: 0 0 auto;
 }
 .contract-toolbar {
   display: flex;
+  flex: 0 0 auto;
   gap: 8px;
   align-items: center;
   margin-bottom: 12px;
@@ -426,19 +560,76 @@ watch(activeCode, () => {
 }
 .contract-view-tabs {
   margin-top: 4px;
+  /* 页签+内容区不被压缩（flex-shrink:0）：预览区按 iframe 内容自然高度展开，
+     超高时由弹窗层唯一滚动条（.survey-panel-body）翻页 */
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+:deep(.contract-view-tabs .el-tabs__content) {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+:deep(.contract-view-tabs .el-tab-pane) {
+  height: auto;
+  /* el-tab-pane 默认 display:block，子元素的 flex 撑满会失效；变回 flex 列容器
+     让 .contract-preview-wrapper 按内容自然布局 */
+  display: flex;
+  flex-direction: column;
 }
 .contract-preview-wrapper {
   width: 100%;
-  height: calc(92vh - 380px);
-  min-height: 460px;
+  /* 预览区高度 = iframe 内容自然高度，不限高，避免 iframe 内部出现滚动条 */
+  flex: 0 0 auto;
+  min-height: 120px;
   border: 1px solid #ebeef5;
   border-radius: 4px;
   overflow: hidden;
+  display: flex;
+}
+
+/* 「缩放到适合」容器：高度随 iframe 内容自然展开，宽度方向把版心缩到框宽 */
+.contract-preview-fit {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-height: 699px) {
+  .contract-view-tabs {
+    flex: none;
+    min-height: auto;
+    display: block;
+  }
+
+  :deep(.contract-view-tabs .el-tab-pane) {
+    height: auto;
+  }
+
+  .contract-preview-wrapper {
+    flex: none;
+    height: auto;
+  }
 }
 .contract-iframe {
+  flex: 1 1 auto;
   width: 100%;
   height: 100%;
   border: none;
+  /* 缩放到适合后 iframe 内容完整落在框内，不再需要内部滚动 */
+  overflow: hidden;
+}
+
+@media (max-height: 699px) {
+  .contract-preview-fit {
+    flex: none;
+    min-height: 240px;
+    overflow: hidden;
+  }
 }
 .read-only-text {
   font-size: 13px;

@@ -616,10 +616,15 @@ class SurveyTaskSkip(BaseModel):
 
 
 class SurveyTaskAssignRequest(BaseModel):
-    """批量分配/改派承包方调查任务。assigneeId 为 None 表示收回分配。"""
+    """批量分配/改派承包方调查任务。assigneeId 为 None 表示收回分配。
 
-    contractorUids: list[str] = Field(min_length=1, max_length=500)
+    ``entireBatch=True`` 表示**整批改派**：忽略 ``contractorUids``，
+    把该批次全部任务一次性换人（户数上限检查不适用，见 assign_tasks）。
+    """
+
+    contractorUids: list[str] = Field(default_factory=list, max_length=500)
     assigneeId: int | None = None
+    entireBatch: bool = False
 
 
 class SurveyMemberUpdate(BaseModel):
@@ -1027,6 +1032,29 @@ class ContractorRelationReplaceRequest(BaseModel):
 class BatchFormsExportRequest(BaseModel):
     issuerUids: list[str] = Field(min_length=1, max_length=500)
     forms: list[str] = Field(min_length=1, max_length=20)
+
+
+# ── 批量创建地块（大地块分割 → 多户挂接） ─────────────────────────
+
+
+class SurveyBatchSplitAllocation(BaseModel):
+    contractorUid: str = Field(min_length=1, max_length=36)
+    areaMu: float = Field(gt=0)
+    # 自定义地块名称；缺省按 namePrefix + 序号生成「…N号」。
+    dkmc: str | None = Field(default=None, max_length=50)
+
+
+class SurveyBatchSplitRequest(BaseModel):
+    bigParcelGeometry: dict
+    bigParcelGeometrySrid: int = Field(default=4326, ge=1, le=999999)
+    bigParcelName: str | None = Field(default=None, max_length=100)
+    # {"type":"edge","edgeIndex":k} 或 {"type":"line","coordinates":[[lng,lat],[lng,lat]],"srid":4326}
+    direction: dict
+    allocations: list[SurveyBatchSplitAllocation] = Field(min_length=1, max_length=100)
+    namePrefix: str | None = Field(default="分割地块", max_length=50)
+    # 公共地块属性（缺省与单块新增地块弹窗一致）。
+    parcelAttrs: dict | None = None
+    reason: str | None = Field(default=None, max_length=500)
 
 
 # ── 数据质检 ─────────────────────────────────────────────────

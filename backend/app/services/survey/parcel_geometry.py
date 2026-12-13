@@ -1321,3 +1321,317 @@ class SurveyServiceParcelGeometryMixin:
         if len(parts) < 2:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="failed to split parcel by direction")
         return {"parts": parts}
+
+    # ------------------------------------------------------------------
+    # 批量分割（大地块 → 多户）：沿一个方向基准（外环某条边或绘制的方向线）
+    # 连续平行切 N 刀，逐刀按「累计目标面积」定位，末刀之后的剩余部分整体
+    # 作为最后一块输出 —— 保证 Σ子块面积 = 大地块面积（分块严丝合缝）。
+    # 实现复用按边切割的旋转框思路：把几何旋转到"基准线水平"的坐标系，
+    # 在旋转系内对每条切割线的偏距做二分逼近（条带面积单调递增）。
+    # ------------------------------------------------------------------
+
+    def validate_big_parcel_geometry(self, db: Session, geometry: dict, source_srid: int) -> float:
+        """大地块口径校验：必须是单个简单 Polygon（MultiPolygon / 自相交直接拒绝）。
+
+        返回目标坐标系下的实测面积（㎡），供面积勾稽复用。
+        """
+        normalized = self._normalize_geojson_geometry(geometry)
+        if normalized.get("type") != "Polygon":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="大地块必须是单个 Polygon（不支持 MultiPolygon）",
+            )
+        row = db.execute(
+            text(
+                f"""
+                WITH src AS (
+                    SELECT ST_Transform(
+                        ST_SetSRID(ST_GeomFromGeoJSON(:src_geojson), :src_srid), {get_target_srid()}
+                    ) AS raw
+                ),
+                fixed AS (
+                    SELECT ST_Multi(ST_CollectionExtract(ST_MakeValid(raw), 3)) AS geom FROM src
+                )
+                SELECT
+                    ST_IsValid(raw) AND ST_IsSimple(raw) AS is_simple,
+                    ST_Area(geom) AS area_sqm
+                FROM src CROSS JOIN fixed
+                """
+            ),
+            {
+                "src_geojson": json.dumps(geometry, ensure_ascii=False),
+                "src_srid": int(source_srid or 4326),
+            },
+        ).mappings().first()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="大地块图形无效")
+        if not row["is_simple"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="大地块图形存在自相交或无效环，请修改为简单多边形后重试",
+            )
+        area_sqm = float(row["area_sqm"] or 0)
+        if area_sqm <= 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="大地块图形无效（面积为 0）")
+        return area_sqm
+
+    @staticmethod
+    def _frame_from_segment(ax: float, ay: float, bx: float, by: float, interior_point) -> dict:
+        """由基准线段 (ax,ay)→(bx,by) 与内部参考点计算旋转框架。
+
+        theta = 基准线方向角；px/py = 基准线起点（旋转枢轴）；
+        side = 内部参考点在旋转系中相对基准线的方位（+1/-1）。
+        """
+        theta = math.atan2(by - ay, bx - ax)
+        px, py = ax, ay
+        ix, iy = interior_point
+        dx, dy = ix - px, iy - py
+        cos_r, sin_r = math.cos(-theta), math.sin(-theta)
+        rotated_iy = py + dx * sin_r + dy * cos_r
+        side = 1 if rotated_iy > py else (-1 if rotated_iy < py else 0)
+        if side == 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="cannot determine edge side")
+        return {"theta": theta, "px": px, "py": py, "side": side}
+
+    def _load_direction_frame(self, db: Session, source_sql: str, params: dict, direction: dict) -> dict:
+        """解析批量分割的方向基准：{"type":"edge","edgeIndex":k} 或 {"type":"line","coordinates":[[x,y],...]}。
+
+        边基准直接复用按边切割的框架；线基准取方向线第一段的方向角与起点
+        （坐标统一换到目标坐标系），内部参考点取最大多边形内部一点。
+        """
+        if not isinstance(direction, dict):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="split direction is required")
+        direction_type = str(direction.get("type") or "").strip().lower()
+        if direction_type == "edge":
+            edge_index = self._parse_edge_index(direction.get("edgeIndex"))
+            return self._load_edge_frame(db, source_sql, params, edge_index)
+        if direction_type != "line":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail='split direction type must be "edge" or "line"',
+            )
+        coords = direction.get("coordinates")
+        if not isinstance(coords, list) or len(coords) < 2:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="方向线至少需要两个坐标点",
+            )
+        dir_geojson = json.dumps({"type": "LineString", "coordinates": coords}, ensure_ascii=False)
+        row = db.execute(
+            text(
+                f"""
+                WITH src AS ({source_sql}),
+                polys AS (SELECT (ST_Dump(geom)).geom AS p FROM src),
+                biggest AS (SELECT p FROM polys ORDER BY ST_Area(p) DESC LIMIT 1),
+                line AS (
+                    SELECT ST_MakeValid(
+                        ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(:dir_geojson), :dir_srid), {get_target_srid()})
+                    ) AS geom
+                ),
+                segments AS (
+                    SELECT ST_LineMerge(line.geom) AS merged FROM line
+                )
+                SELECT
+                    ST_X(ST_PointN(merged, 1)) AS a_x,
+                    ST_Y(ST_PointN(merged, 1)) AS a_y,
+                    ST_X(ST_PointN(merged, 2)) AS b_x,
+                    ST_Y(ST_PointN(merged, 2)) AS b_y,
+                    ST_X(ST_PointOnSurface(biggest.p)) AS pos_x,
+                    ST_Y(ST_PointOnSurface(biggest.p)) AS pos_y
+                FROM segments CROSS JOIN biggest
+                """
+            ),
+            {
+                **params,
+                "dir_geojson": dir_geojson,
+                "dir_srid": int(direction.get("srid") or 4326),
+            },
+        ).mappings().first()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="方向线无效或大地块图形为空")
+        frame = self._frame_from_segment(
+            float(row["a_x"]), float(row["a_y"]),
+            float(row["b_x"]), float(row["b_y"]),
+            (float(row["pos_x"]), float(row["pos_y"])),
+        )
+        return frame
+
+    def _split_geojson_multi_by_direction(
+        self,
+        db: Session,
+        source_geometry: dict,
+        source_srid: int,
+        direction: dict,
+        target_areas_sqm: list[float],
+    ) -> dict:
+        """沿方向基准连续切 len(target_areas_sqm)+1 块。
+
+        target_areas_sqm 是前 N-1 块的目标面积（㎡），最后一块承接剩余面积。
+        返回 {"sourceAreaSqm", "parts": [{"geometry"(4326 GeoJSON), "areaSqm", "areaMu"}]}，
+        parts 顺序 = 切割顺序（沿基准线由近及远），与农户列表顺序一一对应。
+        """
+        source_area_sqm = self.validate_big_parcel_geometry(db, source_geometry, source_srid)
+        targets = [float(value) for value in (target_areas_sqm or [])]
+        if any(value <= 0 for value in targets):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="每户分配面积必须大于 0")
+        if targets and sum(targets) >= source_area_sqm:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="分配总面积不能大于等于大地块实测面积",
+            )
+
+        source_sql = self._geojson_source_sql()
+        params = {
+            "src_geojson": json.dumps(source_geometry, ensure_ascii=False),
+            "src_srid": int(source_srid or 4326),
+        }
+        frame = self._load_direction_frame(db, source_sql, params, direction)
+        rot_params = {"rot": -frame["theta"], "px": frame["px"], "py": frame["py"]}
+        extent = self._load_rotated_extent(db, source_sql, params, rot_params)
+        side = int(frame["side"])
+        py = float(frame["py"])
+        span = (float(extent["maxY"]) - py) if side > 0 else (py - float(extent["minY"]))
+        if span <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="failed to split parcel along the given direction",
+            )
+        padding = 1.0
+
+        def strip_bounds(d0: float, d1: float) -> dict:
+            if side > 0:
+                return {
+                    "left": extent["minX"] - padding,
+                    "bottom": py + d0,
+                    "right": extent["maxX"] + padding,
+                    "top": py + d1,
+                }
+            return {
+                "left": extent["minX"] - padding,
+                "bottom": py - d1,
+                "right": extent["maxX"] + padding,
+                "top": py - d0,
+            }
+
+        # 逐刀二分：第 k 刀位置满足「从基准线到第 k 刀的累计面积 = 前 k 块目标面积之和」。
+        cut_distances: list[float] = []
+        low_d = 0.0
+        cumulative = 0.0
+        for target in targets:
+            cumulative += target
+            lo, hi = low_d, span + padding
+            for _ in range(40):
+                middle = (lo + hi) / 2
+                area_sqm = self._measure_rotated_clip_area_sqm(
+                    db, source_sql, params, rot_params, strip_bounds(0.0, middle)
+                )
+                if area_sqm < cumulative:
+                    lo = middle
+                else:
+                    hi = middle
+            cut_distance = (lo + hi) / 2
+            cut_distances.append(cut_distance)
+            low_d = cut_distance
+
+        # 按刀位提取各块：前 N-1 块 = 相邻两刀之间的条带，末块 = 减去全部条带后的剩余。
+        # 无刀位（单户整块）时用一个覆盖全域的条带输出单块。
+        strips: list[dict] = []
+        previous = 0.0
+        for distance in cut_distances:
+            strips.append(strip_bounds(previous, distance))
+            previous = distance
+        if not strips:
+            strips.append(strip_bounds(0.0, span + padding))
+            previous = span + padding
+        parts = self._extract_rotated_strips(
+            db, source_sql, params, rot_params, strips, strip_bounds(previous, span + padding)
+        )
+        if len(parts) != len(targets) + 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="failed to split parcel by direction",
+            )
+        return {"sourceAreaSqm": source_area_sqm, "parts": parts}
+
+    def _extract_rotated_strips(
+        self,
+        db: Session,
+        source_sql: str,
+        params: dict,
+        rot_params: dict,
+        strips: list[dict],
+        rest_bounds: dict,
+    ) -> list[dict]:
+        """在旋转坐标系内按条带包络一次性提取全部块，转回原坐标系输出 4326 GeoJSON。"""
+        target_srid = get_target_srid()
+        clip_selects = []
+        clip_params = {}
+        for index, bounds in enumerate(strips):
+            clip_selects.append(
+                f"SELECT {index} AS part_no, "
+                f"ST_MakeEnvelope(:clip_{index}_l, :clip_{index}_b, :clip_{index}_r, :clip_{index}_t, {target_srid}) AS geom"
+            )
+            clip_params[f"clip_{index}_l"] = bounds["left"]
+            clip_params[f"clip_{index}_b"] = bounds["bottom"]
+            clip_params[f"clip_{index}_r"] = bounds["right"]
+            clip_params[f"clip_{index}_t"] = bounds["top"]
+        stmt = text(
+            f"""
+            WITH src AS ({source_sql}),
+            rot AS (SELECT ST_Rotate(src.geom, :rot, :px, :py) AS geom FROM src),
+            clips AS (
+                {" UNION ALL ".join(clip_selects)}
+            ),
+            stripped AS (
+                SELECT
+                    clips.part_no,
+                    ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Intersection(rot.geom, clips.geom)), 3)) AS geom
+                FROM rot CROSS JOIN clips
+                UNION ALL
+                SELECT
+                    (SELECT COUNT(*) FROM clips) AS part_no,
+                    ST_Multi(ST_CollectionExtract(ST_MakeValid(
+                        ST_Difference(rot.geom, (SELECT ST_Collect(geom) FROM clips))
+                    ), 3)) AS geom
+                FROM rot
+            )
+            SELECT
+                part_no,
+                -- 15 位小数：默认 9 位（每顶点约 0.1mm）在大地块上会累积 ~0.02㎡
+                -- 的面积损失，超出 0.01㎡ 的面积勾稽闸门，必须提高输出精度。
+                ST_AsGeoJSON(ST_Transform(ST_Rotate(geom, :rot_back, :px, :py), 4326), 15) AS geojson,
+                ST_Area(geom) AS area_sqm,
+                ROUND(CAST(ST_Area(geom) / 666.6666667 AS numeric), 6) AS area_mu
+            FROM stripped
+            WHERE geom IS NOT NULL
+              AND NOT ST_IsEmpty(geom)
+            ORDER BY part_no
+            """
+        )
+        rows = db.execute(
+            stmt,
+            {
+                **params,
+                **rot_params,
+                "rot_back": -rot_params["rot"],
+                **clip_params,
+                "rest_l": rest_bounds["left"],
+                "rest_b": rest_bounds["bottom"],
+                "rest_r": rest_bounds["right"],
+                "rest_t": rest_bounds["top"],
+            },
+        ).mappings().all()
+        parts: list[dict] = []
+        for row in rows:
+            geometry = self._parse_geojson_text(row["geojson"])
+            if not geometry:
+                continue
+            area_sqm = float(row["area_sqm"] or 0)
+            if area_sqm <= 0:
+                continue
+            parts.append({
+                "geometry": geometry,
+                "areaSqm": area_sqm,
+                "areaMu": float(row["area_mu"] or 0),
+            })
+        return parts

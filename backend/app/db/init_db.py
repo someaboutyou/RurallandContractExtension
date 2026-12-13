@@ -1069,6 +1069,20 @@ def sync_regions_from_business_codes(db: Session) -> None:
 
         county = db.scalar(select(Region).where(Region.code == county_code))
         if county is None:
+            # ⛔ regions.tenant_code 有外键指向 tenants.code：县级区域落库前先补租户
+            #（与 region_service._ensure_tenant / ensure_tenants 同口径），否则全新库
+            # 未配置 REGION_SEED_COUNTIES 时导入即撞外键（2026-12-12 部署机实锤）。
+            if db.get(Tenant, county_code) is None:
+                db.add(
+                    Tenant(
+                        code=county_code,
+                        name=f"{county_code} 县域",
+                        region_code=county_code,
+                        status="active",
+                        description=f"按县级行政区 {county_code} 建立的租户",
+                    )
+                )
+                db.flush()
             county = Region(
                 name=f"{county_code} 县域",
                 code=county_code,

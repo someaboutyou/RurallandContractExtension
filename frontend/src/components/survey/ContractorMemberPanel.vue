@@ -211,7 +211,8 @@
       <el-button type="primary" plain size="small" :disabled="readonly" @click="addMember">+ 添加成员</el-button>
     </div>
 
-    <el-table :data="visibleMembers" border size="small" class="member-table">
+    <!-- max-height：成员行多时表格在内部滚动（表头吸顶），不撑高弹窗产生第二条竖向滚动条 -->
+    <el-table :data="visibleMembers" border size="small" class="member-table" :max-height="memberTableMaxHeight">
       <!-- 状态 -->
       <el-table-column label="状态" width="80">
         <template #default="{ row }">
@@ -516,7 +517,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ChangeDiffViewer from "./ChangeDiffViewer.vue";
 import FarmerCorrectionMark from "./FarmerCorrectionMark.vue";
@@ -655,6 +656,17 @@ watch(
 
 // 直接返回原始数组，避免展开拷贝导致 v-model 和回调失效
 const visibleMembers = computed(() => props.result.familyMembers || []);
+// 成员表限高（2026-12-12 低分辨率适配）：承包方及家庭成员面板位于弹窗固定高度内，
+// 成员行多时让表格在内部滚动（表头吸顶），而不是把弹窗正文撑出第二条竖向滚动条。
+// 与弹窗口径联动：弹窗高 88vh，视口 ≤860px（低分屏）时放宽到 94vh。
+// 监听视口高度变化，窗口缩放时表格限高同步更新。
+const viewportHeight = ref(typeof window === "undefined" ? 900 : window.innerHeight);
+function syncViewportHeight() { viewportHeight.value = window.innerHeight; }
+onMounted(() => window.addEventListener("resize", syncViewportHeight));
+onBeforeUnmount(() => window.removeEventListener("resize", syncViewportHeight));
+const memberTableMaxHeight = computed(() =>
+  viewportHeight.value <= 860 ? "42vh" : "min(380px, calc(88vh - 560px))",
+);
 const currentMemberCount = computed(() => visibleMembers.value.filter((m) => !m._deleted).length);
 // 成员「变化原因」是条件必填：只要有新增 / 待删除 / 已修改的成员，就必须给这些行填原因
 // （口径同 backend/app/services/survey/base.py::_validate_confirmable 与
@@ -995,7 +1007,19 @@ defineExpose({ getValidMembers, validateIdNos });
 </script>
 
 <style scoped>
-.contractor-member-panel { min-height: 160px; }
+/* 面板高度跟随弹窗固定高度布局：默认不产生面板级滚动条，
+   成员多时由 .member-table 的 max-height 在表格内部滚动；
+   仅极矮视口（<700px，表单实在放不下）才退回面板整体滚动兜底。
+   注意顺序：base 先 hidden，媒体查询后置放开，避免被覆盖。 */
+.contractor-member-panel {
+  min-height: 160px;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+@media (max-height: 699px) {
+  .contractor-member-panel { overflow-y: auto; }
+}
 .change-alert { margin-bottom: 8px; }
 
 /* 必填标记：与 el-form-item 的 required 星号同色（Element Plus 默认 #f56c6c）。

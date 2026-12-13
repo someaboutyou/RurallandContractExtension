@@ -15,8 +15,19 @@
           <div class="toolbar-actions toolbar-uniform">
             <el-input v-model="taskKeyword" :disabled="!activeBatch" clearable placeholder="搜索发包方/承包方名称或编码" style="width: 280px" @keyup.enter="handleTaskSearch" />
             <el-button :disabled="!activeBatch" :icon="Search" plain @click="handleTaskSearch">查询</el-button>
+            <!-- 「只看未调查」开关：服务端按 task_status=not_started 过滤。 -->
+            <el-checkbox
+              v-model="onlyUnsurveyed"
+              class="unsurveyed-filter"
+              :disabled="!activeBatch"
+              @change="handleUnsurveyedToggle"
+            >
+              只看未调查
+            </el-checkbox>
             <el-button v-if="canManage" :disabled="!activeBatch || activeBatch?.status === 'finished'" type="primary" @click="openCreateContractor">新增</el-button>
             <el-button v-if="canManage" :disabled="!activeBatch || activeBatch?.status === 'finished' || !selectedTasks.length" plain @click="batchMaintainVisible = true">批量维护</el-button>
+            <!-- 不勾选行也可点：弹窗里可切「整个批次」整批换人 -->
+            <el-button v-if="canManage" :disabled="!activeBatch || activeBatch?.status === 'finished'" type="success" plain @click="openAssign">分配调查员</el-button>
             <el-button :disabled="!activeBatch" plain @click="exportDialogVisible = true">导出</el-button>
             <el-button v-if="canManage" :disabled="!activeBatch || !selectedTasks.length" plain @click="lockDialogVisible = true">锁定/解锁</el-button>
             <el-button v-if="canManage" :disabled="!activeBatch || activeBatch?.status === 'finished'" plain @click="xlsImportVisible = true">承包户清单导入</el-button>
@@ -45,6 +56,11 @@
         <el-table-column prop="cbfdz" label="承包方地址" min-width="160" show-overflow-tooltip />
         <el-table-column prop="cbfcysl" label="成员数量" width="80" align="center" />
         <el-table-column prop="lxdh" label="联系电话" width="120" />
+        <el-table-column label="调查状态" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag :type="surveyStatusTag(row.taskStatus)" size="small" effect="plain">{{ surveyStatusLabel(row.taskStatus) }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="调查员" width="130" show-overflow-tooltip>
           <template #default="{ row }">
             <el-tooltip v-if="row.assignedToName" placement="top" :content="assigneeTooltip(row)">
@@ -127,6 +143,7 @@
       @replaced="refreshAfterChange"
       @repaired="refreshAfterChange"
     />
+    <TaskAssignDialog ref="taskAssignDialog" :active-batch="activeBatch" @assigned="refreshAfterChange" />
   </section>
 </template>
 
@@ -141,6 +158,7 @@ import ContractorXlsImportDialog from "../components/survey/ContractorXlsImportD
 import ContractorExportDialog from "../components/survey/ContractorExportDialog.vue";
 import ContractorLockDialog from "../components/survey/ContractorLockDialog.vue";
 import ContractorRelationDialog from "../components/survey/ContractorRelationDialog.vue";
+import TaskAssignDialog from "../components/survey/view/TaskAssignDialog.vue";
 import SurveyBatchPanel from "../components/survey/SurveyBatchPanel.vue";
 
 import {
@@ -164,6 +182,7 @@ const taskTotal = ref(0);
 const taskPage = ref(1);
 const taskPageSize = ref(50);
 const taskKeyword = ref("");
+const onlyUnsurveyed = ref(false);
 const selectedTasks = ref([]);
 const taskTableRef = ref(null);
 const resultVisible = ref(false);
@@ -174,6 +193,7 @@ const batchMaintainVisible = ref(false);
 const exportDialogVisible = ref(false);
 const lockDialogVisible = ref(false);
 const relationDialogVisible = ref(false);
+const taskAssignDialog = ref(null);
 
 const activeRegionCode = computed(() => activeBatch.value?.regionCode || "");
 const activeRegionLabel = computed(() => activeBatch.value?.regionName || "");
@@ -196,6 +216,13 @@ watch(activeBatch, () => {
   taskPage.value = 1;
   loadTasks();
 });
+
+// 「只看未调查」开关：走服务端过滤（surveyProgress=not_started），
+// 而不是前端筛当前页——分页场景下前端筛只会筛出一页里的子集。
+function handleUnsurveyedToggle() {
+  taskPage.value = 1;
+  loadTasks();
+}
 
 // 进入页面默认带出一个批次：优先「进入任务」记住的进行中批次，
 // 其次最新进行中的批次，再次最新批次（全部结束时也不至于空白）。
@@ -231,6 +258,7 @@ async function loadTasks() {
       page: taskPage.value,
       page_size: taskPageSize.value,
       keyword: taskKeyword.value || undefined,
+      surveyProgress: onlyUnsurveyed.value ? "not_started" : undefined,
       ...buildRegionParams(),
     });
     tasks.value = data.data.items || [];
@@ -270,6 +298,41 @@ function refreshAfterChange() {
 
 function handleSelectionChange(rows) {
   selectedTasks.value = rows || [];
+}
+
+// 改派入口：把勾选的承包户交给 TaskAssignDialog（分配 / 收回分配都走它）。
+// 未勾选也能打开——弹窗里可切「整个批次」整批换人。
+// 后端 assign_tasks 不校验调查状态，已确认/已跳过的户也能被改派，
+// 新调查员对这些户只读——与锁定/解锁、批量维护同一批操作习惯，不在前端额外拦截。
+function openAssign() {
+  if (!activeBatch.value) return;
+  taskAssignDialog.value.open(selectedTasks.value);
+}
+
+// 调查状态标签（承包方管理列表「调查状态」列）。
+// ⛔ 文案与手机端 MobileTaskListView 的 STATUS_LABELS、后端 dashboard_repository
+//    的 TASK_STATUS_META 同源；「未调查」只有 not_started（已调查含已确认，
+//    与批次卡片 surveyedCount / 后端 surveySummary 的口径一致）。
+const TASK_STATUS_LABELS = {
+  not_started: "未调查",
+  not_surveyed: "未调查",
+  surveyed: "已调查",
+  changed: "有变化",
+  unchanged: "无变化",
+  confirmed: "已确认",
+  skipped: "已跳过",
+  deregistered: "已注销",
+};
+
+function surveyStatusLabel(status) {
+  return TASK_STATUS_LABELS[status] || status || "未调查";
+}
+
+function surveyStatusTag(status) {
+  if (status === "confirmed") return "success";
+  if (status === "skipped") return "info";
+  if (status === "not_started" || !status) return "info";
+  return "primary";
 }
 
 function isResultReadOnly(row) {
@@ -388,5 +451,10 @@ async function handleDeleteTask(row) {
 
 .lock-tag {
   margin-left: 6px;
+}
+
+.unsurveyed-filter {
+  margin-left: 4px;
+  white-space: nowrap;
 }
 </style>
