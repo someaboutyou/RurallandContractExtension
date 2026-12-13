@@ -203,6 +203,15 @@ class SurveyServiceBatchSplitMixin:
             "survey.commit_batch_split batch_id=%s created=%s big_area_sqm=%.2f",
             batch_id, len(created), summary["bigParcelAreaSqm"],
         )
+        # 图层自愈：新地块要进 WMTS 瓦片必须清掉 GWC 旧缓存（与导入收口同口径：
+        # 补发布 → 重算 bbox → 固定 gridSubset → truncate；GeoServer 未启动整体跳过，
+        # 失败只记日志不阻断提交结果）。
+        try:
+            from app.services.geoserver_service import geoserver_service
+
+            geoserver_service.refresh_after_data_change()
+        except Exception:  # noqa: BLE001 —— 图层刷新失败不阻断提交
+            logger.exception("批量创建地块后刷新 GeoServer 图层失败（batch=%s）", batch_id)
         return {"createdCount": len(created), "parcels": created}
 
     # ------------------------------------------------------------------
